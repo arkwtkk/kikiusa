@@ -475,7 +475,8 @@ export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin =
   const themes = [];
   for (const t of (kinds ? themeCand : [])) {   // 何の名前か分からなければテーマは使わない（人の名前かもしれないため）
     const info = lookup.get(t);
-    if (!info || kindOf(info) === 'person') continue;
+    // テーマは一般的な言葉だけ。作品・場所・人の名前（例：作中の人名「レイコ」→ 作品「REIKO」に転送）は使わない
+    if (!info || kindOf(info) !== 'concept') continue;
     if (themes.some(x => x.info.title === info.title)) continue;
     themes.push({ term: t, info });
     if (themes.length >= themeMax) break;
@@ -511,7 +512,9 @@ export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin =
   // ひとつの区切りを埋める：1) 特定のもの（と、設定でオンなら人）の写真 2) 残りはテーマの写真
   const fill = async (terms, file, tAt, limit) => {
     // 転送で別の記事になった言葉は、その記事が特定のもの（場所など）なら使う（港町→港湾都市は一般的な言葉なので使わない）
-    const infos = terms.map(t => [t, lookup.get(t)]).filter(([, v]) => v && (!v.moved || kindOf(v) === 'named'));
+    // 転送された言葉は、転送先が作品でなく、日本語の名前のときだけ使う（作中の人名が同じ名前の作品・英字名の別物に転送されるのを避ける）
+    const movedOk = (v) => kindOf(v) === 'named' && !(kinds && kinds.get(v.qid) && kinds.get(v.qid).has('work')) && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(v.title);
+    const infos = terms.map(t => [t, lookup.get(t)]).filter(([, v]) => v && (!v.moved || movedOk(v)));
     const named = infos.filter(([, v]) => { const k = kindOf(v); return k === 'named' || k === 'named?' || (people && k === 'person'); });
     let got = 0;
     // 1) 代表画像（テーマの写真のために1枠空ける。テーマがなければ全部）
