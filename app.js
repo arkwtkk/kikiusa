@@ -2,9 +2,9 @@
 import { AUDIO_EXT, IMAGE_EXT, SUB_EXT, extOf, baseName, mimeOf, parseAudioMeta, parseSubtitles, cueAt,
   isImagePack, imagePackBase, readZip, zipEntryBlob, parseImageManifest, imageAt, normDate } from './parse.js';
 import * as db from './db.js';
-import { planAutoImages, unsafeFiles, unsafeOpenverse, wikiCredits, creditText, autoSchedule, testKey } from './auto.js';
+import { planAutoImages, unsafeFiles, unsafeOpenverse, wikiCredits, creditText, autoSchedule, testKey, isUnsafe, isPeople } from './auto.js';
 
-const VERSION = '0.9.4';
+const VERSION = '0.9.6';
 const $ = (id) => document.getElementById(id);
 const audio = $('audio');
 const RATES = [0.75, 1, 1.1, 1.25, 1.5, 1.75, 2];
@@ -443,7 +443,7 @@ function srcSummary(pool) {
 const autoQueue = [];
 let autoBusy = false;
 // 前に集めた写真を1回だけ点検し、性的・裸の写真（人物の写真がオフなら人が主役の写真も）を外す
-const SAFE_V = 1;
+const SAFE_V = 2;   // v0.9.6：人物の写真の見分けを広げたので、前に集めた写真をもう一度点検する
 let safetyBusy = false;
 async function checkOldPhotos() {
   if (safetyBusy || !navigator.onLine) return;
@@ -459,7 +459,8 @@ async function checkOldPhotos() {
       try { badF = await unsafeFiles(files, fetch, ppl); badO = await unsafeOpenverse(ovs, fetch, ppl); }
       catch (e) { logErr('safety', e); continue; }   // 調べられなかった本は次の機会に
       const norm = f => String(f).replace(/_/g, ' ').trim();
-      const drop = pool.filter(x => x.key && ((x.key.startsWith('f:') && (badF.has(norm(x.key.slice(2))) || (ppl && ppl.has(norm(x.key.slice(2))) && (x.src !== 'wiki' || /（記事の写真）/.test(x.caption || ''))))) || (x.key.startsWith('ov:') && (badO.has(x.key.slice(3)) || (ppl && ppl.has(x.key.slice(3)))))));
+      const capBad = (x) => { const c = String(x.caption || '').split('　写真：')[0]; return isUnsafe(c) || (ppl && !x.lead && isPeople(c)); };
+      const drop = pool.filter(x => capBad(x) || x.key && ((x.key.startsWith('f:') && (badF.has(norm(x.key.slice(2))) || (ppl && ppl.has(norm(x.key.slice(2))) && (x.src !== 'wiki' || /（記事の写真）/.test(x.caption || ''))))) || (x.key.startsWith('ov:') && (badO.has(x.key.slice(3)) || (ppl && ppl.has(x.key.slice(3)))))));
       const cur = books.find(y => y.id === b.id);
       if (!cur || !hasAutoImages(cur)) continue;
       const ids = new Set(drop.map(x => x.blobId));
@@ -505,7 +506,9 @@ async function collectAutoImages(book, manual) {
   if (manual) toast(`「${book.title}」の写真を集めています…`, 4000);
   let plan;
   try {
-    plan = await planAutoImages(book, { max: autoMax(book), interval: slideSec, people: autoPeopleOn(), ban: (book.auto && book.auto.ban) || [], keys: { pexels: photoKey('pexels'), pixabay: photoKey('pixabay') } });
+    // 手で集め直すときは、前に集めた写真（記事の代表画像のほか）を避けて、別の写真を集める
+    const avoid = manual && book.auto && book.auto.pool ? book.auto.pool.filter(x => !x.lead && x.key).map(x => x.key) : [];
+    plan = await planAutoImages(book, { max: autoMax(book), interval: slideSec, people: autoPeopleOn(), ban: (book.auto && book.auto.ban) || [], avoid, keys: { pexels: photoKey('pexels'), pixabay: photoKey('pixabay') } });
   } catch (e) {
     book.auto = { ...(book.auto || {}), failAt: Date.now() };
     await db.putBook(book).catch(() => { });

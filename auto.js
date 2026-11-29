@@ -12,10 +12,18 @@ const HDR = { headers: { 'Api-User-Agent': 'KikiUsa (https://arkwtkk.github.io/k
 
 // ---- 性的な写真・裸の写真を使わない ----
 // ファイル名・説明・タグ・コモンズの分類にこの言葉があれば使わない（英語・日本語）
-export const NSFW = /(nud(e|es|ity|ism|ist)|naked|penis|phall|vagin|vulv|clitor|labia|genital|testic|scrot|foreskin|circumcis|erotic|porn|\bsex(ual|uality|y|ed|ing)?\b|masturb|ejacul|erect(ion|ile)|semen|sperm|nipple|breast|topless|bottomless|buttock|\bbutt\b|\banus\b|\banal\b|intercourse|coitus|fetish|bdsm|bondage|lingerie|underwear|bikini|strip(per|tease|ping)|hentai|nsfw|\bxxx\b|orgasm|condom|dildo|\bdick\b|\bcock\b|pussy|\btits?\b|boob|obscen|lewd|bath(ing|er)s?\b|sauna|onsen|裸|ヌード|性器|陰茎|陰部|陰毛|男根|女陰|性交|性行為|ポルノ|乳房|乳首|おっぱい|エロ|わいせつ|猥褻|春画|下着|入浴|混浴)/i;
+export const NSFW = /(nud(e|es|ity|ism|ist)|naked|penis|phall|vagin|vulv|clitor|labia|genital|testic|scrot|foreskin|circumcis|erotic|porn|\bsex(ual|uality|y|ed|ing)?\b|masturb|ejacul|erect(ion|ile)|semen|sperm|nipple|breast|topless|bottomless|buttock|\bbutt\b|\banus\b|\banal\b|intercourse|coitus|fetish|bdsm|bondage|lingerie|underwear|bikini|strip(per|tease|ping)|hentai|nsfw|\bxxx\b|orgasm|condom|dildo|\bdick\b|\bcock\b|pussy|\btits?\b|boob|obscen|lewd|bath(ing|er)s?\b|sauna|onsen|hottie|\bbabes?\b|glamou?r|gravure|pin-?up|\bjk\b|schoolgirl|nazi|hitler|swastika|hakenkreuz|wehrmacht|auschwitz|birkenau|dachau|theresienstadt|buchenwald|treblinka|holocaust|concentration camp|arbeit macht frei|genocide|massacre|corpse|dead bod|\bgore\b|execution|lynch|裸|ヌード|性器|陰茎|陰部|陰毛|男根|女陰|性交|性行為|ポルノ|乳房|乳首|おっぱい|エロ|わいせつ|猥褻|春画|下着|入浴|混浴|グラビア|セクシー|女子高生|ナチ|死体|遺体|強制収容所|虐殺)/i;
 export const isUnsafe = (...texts) => texts.some(t => t && NSFW.test(String(t).replace(/_/g, ' ')));
 // 人が主役の写真（肖像・人々・授賞式など）。「人物の写真も集める」がオフのときは使わない
-export const PEOPLE = /(portrait|headshot|selfie|\bpeople\b|\bpersons?\b|\bm[ae]n\b|\bwom[ae]n\b|\bgirls?\b|\bboys?\b|\bladies\b|\bgentlem[ae]n\b|\bchild(ren)?\b|\bkids?\b|actors?\b|actress|singers?\b|politician|\bbirths\b|\bdeaths\b|\(born|award|ceremon|interview|press conference|\bfaces?\b|smil(e|ing)|model\b|肖像|人物|ポートレート|女性|男性|少女|少年)/i;
+export const PEOPLE = new RegExp([
+  'portrait|headshot|selfie|\\bpeople\\b|\\bpersons?\\b|\\bm[ae]n\\b|\\bwom[ae]n\\b|\\bgirls?\\b|\\bboys?\\b|\\bguys?\\b|\\blad(y|ies)\\b|\\bgentlem[ae]n\\b|\\bmale\\b|\\bfemale\\b',
+  '\\bchild(ren)?\\b|\\bkids?\\b|\\bbab(y|ies)\\b|\\bteen|student|\\bpupils?\\b|schoolboy|\\bfamil(y|ies)\\b|\\bcouples?\\b|\\bbride|\\bgroom\\b|wedding|\\bfriends\\b|\\bmembers?\\b|graduat|\\bclass of\\b',
+  'actors?\\b|actress|singers?\\b|dancers?\\b|performer|musician|\\bband\\b|politician|president|minister|\\bmayor\\b|\\bofficers?\\b|\\bpolice|soldier|\\btroops?\\b|recruits?\\b|cadets?\\b|marines?\\b|sailors?\\b|airm[ae]n|seabees|\\busmc\\b|\\bnavy\\b|\\barmy\\b',
+  'workers?\\b|employee|\\bstaff\\b|volunteer|nurses?\\b|doctors?\\b|teachers?\\b|\\bchefs?\\b|waiter|waitress|businessm|\\bplayers?\\b|athlete|\\bteam\\b|\\bcrowd|audience|spectator|participants?|attendees?|delegat|listen(s|ing)?\\b',
+  '\\bbirths\\b|\\bdeaths\\b|\\(born|award|ceremon|interview|press conference|\\bvisit(s|ed|ing)?\\b|festival|concert|parade|protest|demonstrat|\\bfaces?\\b|smil(e|ing)|\\bpos(e|es|ing)\\b|model\\b|cosplay',
+  '肖像|人物|人々|人たち|ポートレート|女性|男性|女の子|男の子|少女|少年|子供|子ども|こども|赤ちゃん|家族|親子|カップル|夫婦|学生|生徒|児童|ビジネスマン|サラリーマン|モデル|笑顔|群衆|観客|兵士|警察官|ダンサー|選手|女子|男子|美人|美女|コスプレ|花嫁|若者|老人|高齢者|人間',
+  '(^|[,、，\\s])(人|顔|女|男|子)($|[,、，\\s])',
+].join('|'), 'i');
 export const isPeople = (...texts) => texts.some(t => t && PEOPLE.test(String(t).replace(/_/g, ' ')));
 // 写真そのものの名前（ファイル名・題名）を説明文に使えるように整える。意味のない名前なら空
 export function photoName(name) {
@@ -31,6 +39,7 @@ export const unsafeTerm = (w) => UNSAFE_TERM.test(String(w || ''));
 // コモンズのファイルの分類を調べ、性的・裸の分類があるファイル名の集まりを返す（50件ずつ）
 export async function unsafeFiles(fileNames, fetchFn = fetch, people = null) {
   const bad = new Set();
+  const pids = new Map();
   const files = [...new Set(fileNames.filter(Boolean))];
   for (const f of files) if (isUnsafe(f)) bad.add(normFile(f));
   const rest = files.filter(f => !bad.has(normFile(f)));
@@ -45,9 +54,41 @@ export async function unsafeFiles(fileNames, fetchFn = fetch, people = null) {
       const desc = ['ImageDescription', 'ObjectName', 'Categories'].map(k => md[k] && md[k].value).join(' ').replace(/<[^>]+>/g, ' ');
       if (isUnsafe(cats, desc)) bad.add(name);
       else if (people && isPeople(name, cats, desc)) people.add(name);
+      else if (people && pg.pageid) pids.set(pg.pageid, name);
     }
   }
+  // 人物の写真がオフなら、コモンズの「写っているもの」（構造化データ）に人がいる写真も外す（調べられなければ文字だけで判断）
+  if (people && pids.size) {
+    try { for (const id of await depictsPeople([...pids.keys()], fetchFn)) people.add(pids.get(id)); } catch { }
+  }
   return bad;
+}
+// コモンズの「写っているもの」（P180）に人（人間・人の集まり・職業の人など）があるファイルの pageid を返す
+const HUMAN_CLS = ['Q5', 'Q215627', 'Q2472587', 'Q16334295', 'Q12737077', 'Q28640'];
+export async function depictsPeople(pageids, fetchFn = fetch) {
+  const dep = new Map();   // 写っているもの（Q）→ pageid の集まり
+  for (let i = 0; i < pageids.length; i += 50) {
+    const part = pageids.slice(i, i + 50);
+    const j = await getJson(fetchFn, `${COMMONS}?action=wbgetentities&format=json&origin=*&props=claims&ids=${part.map(x => 'M' + x).join('|')}`, HDR);
+    for (const [mid, ent] of Object.entries(j.entities || {})) {
+      const st = ((ent.statements || ent.claims || {}).P180) || [];
+      for (const c of st) {
+        const q = c && c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value && c.mainsnak.datavalue.value.id;
+        if (!q) continue;
+        if (!dep.has(q)) dep.set(q, new Set());
+        dep.get(q).add(Number(String(mid).slice(1)));
+      }
+    }
+  }
+  const out = new Set();
+  const qs = [...dep.keys()];
+  for (let i = 0; i < qs.length; i += 150) {
+    const part = qs.slice(i, i + 150);
+    const q = `SELECT DISTINCT ?x WHERE { VALUES ?x { ${part.map(x => 'wd:' + x).join(' ')} } VALUES ?h { ${HUMAN_CLS.map(x => 'wd:' + x).join(' ')} } { ?x wdt:P31 ?h } UNION { ?x wdt:P279* ?h } UNION { ?x wdt:P31/wdt:P279* ?h } }`;
+    const j = await getJson(fetchFn, `${SPARQL}?format=json&query=${enc(q)}`, { headers: { Accept: 'application/sparql-results+json', ...HDR.headers } });
+    for (const b of ((j.results || {}).bindings || [])) for (const id of (dep.get(String(b.x.value).split('/').pop()) || [])) out.add(id);
+  }
+  return out;
 }
 // Openverse の写真をもう一度調べる（前に集めた写真の点検用）
 export async function unsafeOpenverse(ids, fetchFn = fetch, people = null) {
@@ -278,8 +319,10 @@ export async function wikiArticleImages(title, fetchFn = fetch) {
 }
 
 // ウィキメディア・コモンズの検索
-export async function commonsSearch(q, fetchFn = fetch, limit = 12) {
-  const u = `${COMMONS}?action=query&format=json&formatversion=2&origin=*&generator=search&gsrnamespace=6&gsrlimit=${limit}&gsrsearch=${enc(q + ' filetype:bitmap -nude -naked -nudity -penis -vagina -vulva -genitals -erotic -pornography -sexual -topless -breasts')}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=${THUMB}`;
+// 人物の写真がオフのとき、探す言葉に足す（人が写った写真を探さない）
+export const NO_PEOPLE_Q = ' -people -person -portrait -woman -women -man -men -girl -girls -boy -boys -student -students -children -soldiers -police -officers -crowd -team -family -couple -model';
+export async function commonsSearch(q, fetchFn = fetch, limit = 12, noPeople = false) {
+  const u = `${COMMONS}?action=query&format=json&formatversion=2&origin=*&generator=search&gsrnamespace=6&gsrlimit=${limit}&gsrsearch=${enc(q + ' filetype:bitmap -nude -naked -nudity -penis -vagina -vulva -genitals -erotic -pornography -sexual -topless -breasts' + (noPeople ? NO_PEOPLE_Q : ''))}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=${THUMB}`;
   const j = await getJson(fetchFn, u, HDR);
   const pages = ((j.query || {}).pages || []).slice().sort((a, b) => (a.index || 0) - (b.index || 0));
   return pages.map(p => fileCand(p, 'ウィキメディア・コモンズ', 'commons')).filter(Boolean);
@@ -293,8 +336,8 @@ export function ovLicense(r) {
   return l ? `CC ${l.toUpperCase()}${r.license_version ? ' ' + r.license_version : ''}` : '';
 }
 // Openverse（Flickr などのクリエイティブ・コモンズの写真）。英語の言葉で探す
-export async function openverseSearch(q, fetchFn = fetch, n = 10) {
-  const u = `${OPENVERSE}?q=${enc(q)}&page_size=${n}&mature=false`;
+export async function openverseSearch(q, fetchFn = fetch, n = 10, noPeople = false) {
+  const u = `${OPENVERSE}?q=${enc(q + (noPeople ? NO_PEOPLE_Q : ''))}&page_size=${n}&mature=false`;
   const j = await getJson(fetchFn, u);
   return (j.results || []).filter(r => r.url && !(r.width && r.width < 400) && !(r.height && r.height < 250)
     && !/\.(svg|gif|tiff?)(\?|$)/i.test(r.url) && !r.mature
@@ -381,12 +424,17 @@ export function themeCandidates(wins, n = 12) {
 // 本に合う写真を選ぶ（まだダウンロードしない）。
 // 返すのは [{term, label, file(音声の番号)|null, t(秒)|null, thumb, alt?, fileName?, credit?, site, src, key}]
 // 区切りごとに perWin 枚まで：1) 記事の代表画像 2) その言葉の、ほかの集め先の写真を順番に（記事の中の写真・Pexels・Pixabay・コモンズ・Openverse）
-export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin = 3, ban = [], keys = {}, ovMax = 8, interval = 60, people = true, themeMax = 3 } = {}) {
+export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin = 3, ban = [], keys = {}, ovMax = 8, interval = 60, people = true, themeMax = 3, avoid = [] } = {}) {
   const total = (book.files || []).reduce((s, f) => s + (f.duration || 0), 0) || 60;
   // 区切りの長さ：本の長さ÷（最大枚数÷区切りの枚数）。ただし切り替えの間隔×区切りの枚数より短くしない（出せない写真を集めない）
   const W = Math.max(60, perWin * interval, total / Math.ceil(max / perWin));   // 本の終わりまで行き渡るように（上限なし）
   const wins = rankWindows(buildWindows(book, W));
   const banned = new Set(ban);
+  const avoidSet = new Set(avoid);   // 集め直すとき：前に集めた写真（記事の代表画像のほか）はなるべく使わない
+  // 『』でくくられた名前（本の中で作品として出てくるもの）
+  const quoted = new Set();
+  const qText = [book.title, ...(book.chapters || []).map(c => c.title), ...(book.files || []).flatMap(f => (f.cues || []).map(c => c[2]))].join('\n').normalize('NFKC');
+  for (const m of qText.matchAll(/『([^』]{1,40})』/g)) quoted.add(m[1].trim());
   const bterms = bookTerms(book);
   const themeCand = themeCandidates(wins).filter(t => !banned.has(t));
   const cand = [];
@@ -407,13 +455,22 @@ export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin =
     if (!k || !k.size) return 'concept';
     return k.has('person') ? 'person' : 'named';
   };
+  const isWork = (info) => !!(kinds && info.qid && kinds.get(info.qid) && kinds.get(info.qid).has('work'));
+  // 作品の名前は、本の中で『』でくくられているときだけ使う（「変身」→ カフカの『変身』のように、普通の言葉と同じ名前の作品を避ける）
+  const workOk = (term, info) => quoted.has(term) || quoted.has(info.title);
 
   const usedKey = new Set();
   const usedLead = new Set();
   const out = [];
   let ovLeft = ovMax;
+  const usedName = new Set();
+  const nameKey = (c) => c.name ? c.src + ':' + String(c.name).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '') : '';
   const add = (c, info, label, file, t, kind) => {
     if (!c || usedKey.has(c.key) || banned.has(c.key)) return false;
+    if (!c.lead && avoidSet.has(c.key)) return false;
+    const nk = nameKey(c);
+    if (nk && usedName.has(nk)) return false;   // 同じ名前の写真（同じ人が続けて撮ったもの）は1枚だけ
+    if (nk) usedName.add(nk);
     usedKey.add(c.key);
     if (c.fileName) usedKey.add('f:' + normFile(c.fileName));
     // 説明文は写真そのものの名前（探した言葉と写真が違うことがあるため）。記事の代表画像は記事の名前
@@ -448,7 +505,18 @@ export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin =
     if (keys.pexels && !notes.bad.pexels) jobs.push(['pexels', () => pexelsSearch(q, keys.pexels, fetchFn, 10, ja ? 'ja-JP' : '')]);
     return jobs;
   };
-  const fresh = (c) => c && !usedKey.has(c.key) && !banned.has(c.key) && !(c.fileName && usedKey.has('f:' + normFile(c.fileName)));
+  const fresh = (c) => c && !usedKey.has(c.key) && !banned.has(c.key) && !(!c.lead && avoidSet.has(c.key)) && !(nameKey(c) && usedName.has(nameKey(c))) && !(c.fileName && usedKey.has('f:' + normFile(c.fileName)));
+  // 人物の写真がオフのとき：探した写真を先に調べ、人が写っている写真を外す。人の写真が多い言葉（制服・教室など）は、その言葉の写真をまるごと使わない
+  const screen = async (list) => {
+    if (people || !list.length) return list;
+    const ppl = new Set();
+    const files = list.filter(c => c.fileName && c.src !== 'wiki').map(c => c.fileName);
+    if (files.length) { try { await unsafeFiles(files, fetchFn, ppl); } catch { } }
+    const isP = (c) => (c.fileName && ppl.has(normFile(c.fileName))) || isPeople(c.name, c.meta);
+    const n = list.filter(isP).length;
+    if (list.length >= 3 && n / list.length >= 0.35) return [];
+    return list.filter(c => c.lead || !isP(c));
+  };
 
   // 特定のもの（場所・建物・団体・行事・作品）と人：代表画像のほかに、記事の中の写真・写真サイト・コモンズ・Openverse
   const ext = new Map();
@@ -456,15 +524,15 @@ export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin =
     let st = ext.get(term);
     if (!st) {
       const info = lookup.get(term);
-      const person = kindOf(info) !== 'named';   // 人と、何か分からないもの
+      const person = kindOf(info) !== 'named' || isWork(info);   // 人と、何か分からないもの。作品も（英語の題名で探すと別の物が出る）
       const jobs = [];
       if (!person) jobs.push(...stockJobs(info.en || info.title, !info.en));
       jobs.push(['wiki', () => wikiArticleImages(info.title, fetchFn)]);
       if (!person) {
-        jobs.push(['commons', () => commonsSearch(info.en || info.title, fetchFn)]);
-        if (info.en && ovLeft > 0) { ovLeft--; jobs.push(['openverse', () => openverseSearch(info.en, fetchFn)]); }
+        jobs.push(['commons', () => commonsSearch(info.en || info.title, fetchFn, 12, !people)]);
+        if (info.en && ovLeft > 0) { ovLeft--; jobs.push(['openverse', () => openverseSearch(info.en, fetchFn, 10, !people)]); }
       }
-      st = { list: await runJobs(jobs), i: 0 };
+      st = { list: await screen(await runJobs(jobs)), i: 0 };
       ext.set(term, st);
     }
     while (st.i < st.list.length) { const c = st.list[st.i++]; if (fresh(c)) return c; }
@@ -479,7 +547,7 @@ export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin =
     if (!info || kindOf(info) !== 'concept') continue;
     if (themes.some(x => x.info.title === info.title)) continue;
     themes.push({ term: t, info });
-    if (themes.length >= themeMax) break;
+    if (themes.length >= (people ? themeMax : themeMax + 3)) break;   // 人物の写真がオフなら、人の写真ばかりのテーマを飛ばせるように多めに
   }
   notes.themes = themes.map(x => x.info.moved ? x.term : x.info.title);
   let themeList = null, themeI = 0;
@@ -487,20 +555,28 @@ export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin =
     if (!themeList) {
       // 2番目以降のテーマは、いちばんのテーマと組み合わせて探す（例：「バレエ ワークショップ」）。本の雰囲気から外れにくくする
       const nameOf = (x, en) => x.info.moved ? x.term : (en ? x.info.en : x.info.title);
-      const main = themes[0];
-      const perTheme = await Promise.all(themes.map(async (th, idx) => {
+      const search = async (th, main) => {
         const { term, info } = th;
         const ja = info.moved || !info.en;
-        const mainEn = !!main.info.en && !main.info.moved;
-        const pre = idx === 0 ? '' : ja ? nameOf(main, false) + ' ' : mainEn ? main.info.en + ' ' : '';
+        const mainEn = main && !!main.info.en && !main.info.moved;
+        const pre = !main ? '' : ja ? nameOf(main, false) + ' ' : mainEn ? main.info.en + ' ' : '';
         const q = pre + (info.moved ? term : (info.en || info.title));
         const jobs = [...stockJobs(q, ja)];
         const cq = pre + (info.en || info.title);
-        if (!info.moved) jobs.push(['commons', () => commonsSearch(cq, fetchFn, 20)]);
-        if (!info.moved && info.en && ovLeft > 0) { ovLeft--; jobs.push(['openverse', () => openverseSearch(cq, fetchFn, 20)]); }
-        const list = await runJobs(jobs);
+        if (!info.moved) jobs.push(['commons', () => commonsSearch(cq, fetchFn, 20, !people)]);
+        if (!info.moved && info.en && ovLeft > 0) { ovLeft--; jobs.push(['openverse', () => openverseSearch(cq, fetchFn, 20, !people)]); }
+        const list = await screen(await runJobs(jobs));
         return list.map(c => ({ c, info, label: info.moved ? term : info.title }));
-      }));
+      };
+      // いちばんのテーマ：写真が残る最初のテーマ（人物の写真がオフで、人の写真ばかりの言葉は飛ばす）
+      let main = null, mainList = [], rest = themes;
+      for (let k = 0; k < themes.length; k++) {
+        const l = await search(themes[k], null);
+        if (l.length) { main = themes[k]; mainList = l; rest = themes.slice(k + 1); break; }
+      }
+      const others = main ? (await Promise.all(rest.map(async th => [th, await search(th, main)]))).filter(([, l]) => l.length).slice(0, themeMax - 1) : [];
+      const perTheme = main ? [mainList, ...others.map(([, l]) => l)] : [];
+      notes.themes = main ? [main, ...others.map(([th]) => th)].map(x => x.info.moved ? x.term : x.info.title) : [];
       // テーマを順番に1枚ずつ
       themeList = [];
       for (let k = 0; perTheme.some(l => l.length > k); k++) for (const l of perTheme) if (l[k]) themeList.push(l[k]);
@@ -515,7 +591,7 @@ export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin =
     // 転送された言葉は、転送先が作品でなく、日本語の名前のときだけ使う（作中の人名が同じ名前の作品・英字名の別物に転送されるのを避ける）
     const movedOk = (v) => kindOf(v) === 'named' && !(kinds && kinds.get(v.qid) && kinds.get(v.qid).has('work')) && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(v.title);
     const infos = terms.map(t => [t, lookup.get(t)]).filter(([, v]) => v && (!v.moved || movedOk(v)));
-    const named = infos.filter(([, v]) => { const k = kindOf(v); return k === 'named' || k === 'named?' || (people && k === 'person'); });
+    const named = infos.filter(([t, v]) => { const k = kindOf(v); if (isWork(v) && !workOk(t, v)) return false; return k === 'named' || k === 'named?' || (people && k === 'person'); });
     let got = 0;
     // 1) 代表画像（テーマの写真のために1枠空ける。テーマがなければ全部）
     const leadMax = themes.length && limit > 1 ? limit - 1 : limit;
