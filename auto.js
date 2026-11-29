@@ -9,6 +9,59 @@ const OPENVERSE = 'https://api.openverse.org/v1/images/';
 const enc = encodeURIComponent;
 // ウィキペディアの決まり：どのアプリからの問い合わせか分かるようにする。写真の幅は決まった幅（1280）だけを使う
 const HDR = { headers: { 'Api-User-Agent': 'KikiUsa (https://arkwtkk.github.io/kikiusa/)' } };
+
+// ---- 性的な写真・裸の写真を使わない ----
+// ファイル名・説明・タグ・コモンズの分類にこの言葉があれば使わない（英語・日本語）
+export const NSFW = /(nud(e|es|ity|ism|ist)|naked|penis|phall|vagin|vulv|clitor|labia|genital|testic|scrot|foreskin|circumcis|erotic|porn|\bsex(ual|uality|y|ed|ing)?\b|masturb|ejacul|erect(ion|ile)|semen|sperm|nipple|breast|topless|bottomless|buttock|\bbutt\b|\banus\b|\banal\b|intercourse|coitus|fetish|bdsm|bondage|lingerie|underwear|bikini|strip(per|tease|ping)|hentai|nsfw|\bxxx\b|orgasm|condom|dildo|\bdick\b|\bcock\b|pussy|\btits?\b|boob|obscen|lewd|bath(ing|er)s?\b|sauna|onsen|裸|ヌード|性器|陰茎|陰部|陰毛|男根|女陰|性交|性行為|ポルノ|乳房|乳首|おっぱい|エロ|わいせつ|猥褻|春画|下着|入浴|混浴)/i;
+export const isUnsafe = (...texts) => texts.some(t => t && NSFW.test(String(t).replace(/_/g, ' ')));
+// 人が主役の写真（肖像・人々・授賞式など）。「人物の写真も集める」がオフのときは使わない
+export const PEOPLE = /(portrait|headshot|selfie|\bpeople\b|\bpersons?\b|\bm[ae]n\b|\bwom[ae]n\b|\bgirls?\b|\bboys?\b|\bladies\b|\bgentlem[ae]n\b|\bchild(ren)?\b|\bkids?\b|actors?\b|actress|singers?\b|politician|\bbirths\b|\bdeaths\b|\(born|award|ceremon|interview|press conference|\bfaces?\b|smil(e|ing)|model\b|肖像|人物|ポートレート|女性|男性|少女|少年)/i;
+export const isPeople = (...texts) => texts.some(t => t && PEOPLE.test(String(t).replace(/_/g, ' ')));
+// 写真そのものの名前（ファイル名・題名）を説明文に使えるように整える。意味のない名前なら空
+export function photoName(name) {
+  let t = String(name || '').replace(/^(File|ファイル):/i, '').replace(/\.(jpe?g|png|webp|tiff?)$/i, '').replace(/_/g, ' ');
+  t = t.replace(/\(\s*\d{6,}\s*\)/g, ' ').replace(/\b(IMG|DSC|DSCN|DSCF|PXL|P\d{3,})[ _-]?\d+\b/gi, ' ').replace(/\b\d{8}[ _-]?\d{0,6}\b/g, ' ')
+    .replace(/\s*[-–]\s*panoramio\b/i, ' ').replace(/\s+/g, ' ').trim();
+  if (t.length < 3 || /^[\d\s._-]+$/.test(t)) return '';
+  return t.length > 60 ? t.slice(0, 58) + '…' : t;
+}
+// 写真を探す言葉にしないもの（体・裸などの言葉から写真を探すと、性的な写真が出やすい）
+const UNSAFE_TERM = /(裸|ヌード|性器|陰|男根|性交|性行為|ポルノ|乳|おっぱい|エロ|わいせつ|猥褻|春画|下着|入浴|混浴|身体|肉体|人体|体型|体つき|素肌|肌|風呂|浴場|温泉|ストリップ|セックス|ボディ|ランジェリー|ビキニ|水着|ベッド|寝室|愛撫|官能|情事|不倫|売春|娼|風俗)/;
+export const unsafeTerm = (w) => UNSAFE_TERM.test(String(w || ''));
+// コモンズのファイルの分類を調べ、性的・裸の分類があるファイル名の集まりを返す（50件ずつ）
+export async function unsafeFiles(fileNames, fetchFn = fetch, people = null) {
+  const bad = new Set();
+  const files = [...new Set(fileNames.filter(Boolean))];
+  for (const f of files) if (isUnsafe(f)) bad.add(normFile(f));
+  const rest = files.filter(f => !bad.has(normFile(f)));
+  for (let i = 0; i < rest.length; i += 50) {
+    const part = rest.slice(i, i + 50);
+    const u = `${COMMONS}?action=query&format=json&formatversion=2&origin=*&prop=categories|imageinfo&iiprop=extmetadata&iiextmetadatafilter=ImageDescription|ObjectName|Categories&cllimit=max&titles=${enc(part.map(f => 'File:' + f).join('|'))}`;
+    const j = await getJson(fetchFn, u, HDR);
+    for (const pg of ((j.query || {}).pages || [])) {
+      const name = normFile(pg.title);
+      const cats = (pg.categories || []).map(c => c.title).join(' ');
+      const md = (pg.imageinfo && pg.imageinfo[0] && pg.imageinfo[0].extmetadata) || {};
+      const desc = ['ImageDescription', 'ObjectName', 'Categories'].map(k => md[k] && md[k].value).join(' ').replace(/<[^>]+>/g, ' ');
+      if (isUnsafe(cats, desc)) bad.add(name);
+      else if (people && isPeople(name, cats, desc)) people.add(name);
+    }
+  }
+  return bad;
+}
+// Openverse の写真をもう一度調べる（前に集めた写真の点検用）
+export async function unsafeOpenverse(ids, fetchFn = fetch, people = null) {
+  const bad = new Set();
+  for (const id of ids) {
+    try {
+      const j = await getJson(fetchFn, `${OPENVERSE}${encodeURIComponent(id)}/`);
+      const tags = (j.tags || []).map(t => t.name).join(' ');
+      if (j.mature || isUnsafe(j.title, tags)) bad.add(id);
+      else if (people && isPeople(j.title, tags)) people.add(id);
+    } catch (e) { if (e && e.status === 404) continue; throw e; }
+  }
+  return bad;
+}
 export const THUMB = 1280;
 
 // よく出るが写真にならない言葉
@@ -38,7 +91,7 @@ const NUMERIC = /^[一二三四五六七八九十百千万億兆〇零半数何�
 export function termsIn(text, into = new Map(), weight = 1) {
   const s = String(text || '').normalize('NFKC');
   const add = (w) => {
-    if (w.length < 2 || STOP.has(w)) return;
+    if (w.length < 2 || STOP.has(w) || unsafeTerm(w)) return;
     into.set(w, (into.get(w) || 0) + weight);
   };
   for (const m of s.matchAll(/[\p{Script=Han}々〆ヶ]{2,10}/gu)) {
@@ -117,6 +170,7 @@ export function goodImage(info) {
   if (/\.(svg|gif|tif|tiff|pdf|djvu|webm|ogv)$/i.test(f)) return false;
   if (/(flag|map|logo|emblem|crest|locator|seal|coat[_ ]of[_ ]arms|signature|icon|symbol|diagram|chart|graph|地図|紋|旗|ロゴ|位置図|系図)/i.test(f)) return false;
   if ((info.w || 0) < 400 || (info.h || 0) < 250) return false;
+  if (isUnsafe(f, info.title)) return false;
   return true;
 }
 
@@ -211,7 +265,7 @@ function fileCand(p, site, src) {
   const ii = p && p.imageinfo && p.imageinfo[0];
   if (!ii) return null;
   const file = normFile(p.title);
-  const c = { file, thumb: ii.thumburl || ii.url, w: ii.width || 0, h: ii.height || 0, fileName: file, site, src, key: 'f:' + file };
+  const c = { file, thumb: ii.thumburl || ii.url, w: ii.width || 0, h: ii.height || 0, fileName: file, site, src, key: 'f:' + file, name: photoName(file) };
   if (ii.mime && !/^image\/(jpeg|png|webp)$/.test(ii.mime)) return null;
   return goodImage(c) ? c : null;
 }
@@ -225,7 +279,7 @@ export async function wikiArticleImages(title, fetchFn = fetch) {
 
 // ウィキメディア・コモンズの検索
 export async function commonsSearch(q, fetchFn = fetch, limit = 12) {
-  const u = `${COMMONS}?action=query&format=json&formatversion=2&origin=*&generator=search&gsrnamespace=6&gsrlimit=${limit}&gsrsearch=${enc(q + ' filetype:bitmap')}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=${THUMB}`;
+  const u = `${COMMONS}?action=query&format=json&formatversion=2&origin=*&generator=search&gsrnamespace=6&gsrlimit=${limit}&gsrsearch=${enc(q + ' filetype:bitmap -nude -naked -nudity -penis -vagina -vulva -genitals -erotic -pornography -sexual -topless -breasts')}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=${THUMB}`;
   const j = await getJson(fetchFn, u, HDR);
   const pages = ((j.query || {}).pages || []).slice().sort((a, b) => (a.index || 0) - (b.index || 0));
   return pages.map(p => fileCand(p, 'ウィキメディア・コモンズ', 'commons')).filter(Boolean);
@@ -243,9 +297,10 @@ export async function openverseSearch(q, fetchFn = fetch, n = 10) {
   const u = `${OPENVERSE}?q=${enc(q)}&page_size=${n}&mature=false`;
   const j = await getJson(fetchFn, u);
   return (j.results || []).filter(r => r.url && !(r.width && r.width < 400) && !(r.height && r.height < 250)
-    && !/\.(svg|gif|tiff?)(\?|$)/i.test(r.url)).map(r => ({
+    && !/\.(svg|gif|tiff?)(\?|$)/i.test(r.url) && !r.mature
+    && !isUnsafe(r.title, r.url, (r.tags || []).map(t => t.name).join(' '))).map(r => ({
     thumb: r.url, alt: `${OPENVERSE}${r.id}/thumb/?full_size=true`, w: r.width || 0, h: r.height || 0,
-    key: 'ov:' + r.id, src: 'openverse', site: `${OV_SITE[r.source] || r.source || 'Openverse'}（Openverse）`,
+    key: 'ov:' + r.id, src: 'openverse', name: photoName(r.title), meta: [r.title, (r.tags || []).map(t => t.name).join(' ')].join(' '), site: `${OV_SITE[r.source] || r.source || 'Openverse'}（Openverse）`,
     credit: { artist: r.creator || '', license: ovLicense(r) },
   }));
 }
@@ -254,8 +309,8 @@ export async function openverseSearch(q, fetchFn = fetch, n = 10) {
 export async function pexelsSearch(q, key, fetchFn = fetch, n = 8, locale = '') {
   const u = `https://api.pexels.com/v1/search?query=${enc(q)}&per_page=${n}&orientation=landscape${locale ? '&locale=' + locale : ''}`;
   const j = await getJson(fetchFn, u, { headers: { Authorization: key } });
-  return (j.photos || []).filter(p => p.src && p.src.large2x).map(p => ({
-    thumb: p.src.large2x, w: p.width || 0, h: p.height || 0, key: 'px:' + p.id, src: 'pexels', site: 'Pexels',
+  return (j.photos || []).filter(p => p.src && p.src.large2x && !isUnsafe(p.alt, p.url)).map(p => ({
+    thumb: p.src.large2x, w: p.width || 0, h: p.height || 0, key: 'px:' + p.id, src: 'pexels', site: 'Pexels', name: photoName(p.alt), meta: p.alt || '',
     credit: { artist: p.photographer || '' },
   }));
 }
@@ -264,8 +319,8 @@ export async function pexelsSearch(q, key, fetchFn = fetch, n = 8, locale = '') 
 export async function pixabaySearch(q, key, fetchFn = fetch, n = 8, lang = '') {
   const u = `https://pixabay.com/api/?key=${enc(key)}&q=${enc(String(q).slice(0, 100))}&image_type=photo&safesearch=true&per_page=${Math.max(3, n)}${lang ? '&lang=' + lang : ''}`;
   const j = await getJson(fetchFn, u);
-  return (j.hits || []).filter(h => h.largeImageURL).map(h => ({
-    thumb: h.largeImageURL, w: h.imageWidth || 0, h: h.imageHeight || 0, key: 'pb:' + h.id, src: 'pixabay', site: 'Pixabay',
+  return (j.hits || []).filter(h => h.largeImageURL && !isUnsafe(h.tags, h.pageURL)).map(h => ({
+    thumb: h.largeImageURL, w: h.imageWidth || 0, h: h.imageHeight || 0, key: 'pb:' + h.id, src: 'pixabay', site: 'Pixabay', meta: h.tags || '',
     credit: { artist: h.user || '' },
   }));
 }
@@ -361,12 +416,13 @@ export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin =
     if (!c || usedKey.has(c.key) || banned.has(c.key)) return false;
     usedKey.add(c.key);
     if (c.fileName) usedKey.add('f:' + normFile(c.fileName));
-    out.push({ term: info.title, label, file, t, thumb: c.thumb, alt: c.alt, fileName: c.fileName, credit: c.credit, site: c.site, src: c.src, key: c.key, kind });
+    // 説明文は写真そのものの名前（探した言葉と写真が違うことがあるため）。記事の代表画像は記事の名前
+    out.push({ term: info.title, label: c.name || label, file, t, thumb: c.thumb, alt: c.alt, fileName: c.fileName, credit: c.credit, site: c.site, src: c.src, key: c.key, kind, lead: !!c.lead, meta: c.meta });
     return true;
   };
   const takeLead = (info, file, t) => {
     if (!goodImage(info) || usedLead.has(info.title)) return false;
-    const c = { thumb: info.thumb, fileName: info.file, site: 'ウィキペディア', src: 'wiki', key: 'f:' + normFile(info.file) };
+    const c = { thumb: info.thumb, fileName: info.file, site: 'ウィキペディア', src: 'wiki', key: 'f:' + normFile(info.file), lead: true };
     if (!add(c, info, info.title, file, t, kindOf(info))) return false;
     usedLead.add(info.title);
     return true;
@@ -496,8 +552,26 @@ export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin =
   // 字幕のない本などで少ないときは、本全体の言葉で足す（時刻なし＝合間に出す）。
   // 題名や作者名での検索はしない（同じ名前の別人の写真が出るため）
   if (out.length < 4) await fill(bterms, null, () => null, Math.min(max, 8) - out.length);
-  out.notes = notes;
-  return out;
+  // 最後に、ウィキペディア・コモンズの写真はコモンズの分類を調べ、性的・裸の写真を外す。調べられなければ使わない
+  const files = out.filter(x => x.fileName).map(x => x.fileName);
+  let bad = null;
+  const ppl = people ? null : new Set();   // 人物の写真がオフなら、人が主役の写真も外す
+  if (files.length) {
+    for (let k = 0; k < 2 && !bad; k++) {   // 混んでいたら1回だけ待って調べ直す
+      try { bad = await unsafeFiles(files, fetchFn, ppl); }
+      catch { if (k === 0) await new Promise(r => setTimeout(r, 2000)); }
+    }
+    if (!bad) { bad = new Set(files.map(normFile)); notes.errors = (notes.errors || 0) + 1; }
+  }
+  const safe = out.filter(x => {
+    if (x.fileName && bad && bad.has(normFile(x.fileName))) return false;
+    if (isUnsafe(x.term, x.label, x.meta)) return false;
+    if (!people && !x.lead && ((x.fileName && ppl.has(normFile(x.fileName))) || isPeople(x.label, x.meta))) return false;
+    return true;
+  });
+  for (const x of safe) { delete x.lead; delete x.meta; }
+  safe.notes = notes;
+  return safe;
 }
 
 // 集めた写真を「interval 秒ごとに切り替える」予定表にする。

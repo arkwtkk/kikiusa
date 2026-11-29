@@ -2,9 +2,9 @@
 import { AUDIO_EXT, IMAGE_EXT, SUB_EXT, extOf, baseName, mimeOf, parseAudioMeta, parseSubtitles, cueAt,
   isImagePack, imagePackBase, readZip, zipEntryBlob, parseImageManifest, imageAt, normDate } from './parse.js';
 import * as db from './db.js';
-import { planAutoImages, wikiCredits, creditText, autoSchedule, testKey } from './auto.js';
+import { planAutoImages, unsafeFiles, unsafeOpenverse, wikiCredits, creditText, autoSchedule, testKey } from './auto.js';
 
-const VERSION = '0.9.2';
+const VERSION = '0.9.3';
 const $ = (id) => document.getElementById(id);
 const audio = $('audio');
 const RATES = [0.75, 1, 1.1, 1.25, 1.5, 1.75, 2];
@@ -439,6 +439,42 @@ function srcSummary(pool) {
 }
 const autoQueue = [];
 let autoBusy = false;
+// 前に集めた写真を1回だけ点検し、性的・裸の写真（人物の写真がオフなら人が主役の写真も）を外す
+const SAFE_V = 1;
+let safetyBusy = false;
+async function checkOldPhotos() {
+  if (safetyBusy || !navigator.onLine) return;
+  safetyBusy = true;
+  try {
+    for (const b of books.slice()) {
+      if (!hasAutoImages(b) || b.auto.safeV === SAFE_V) continue;
+      const pool = b.auto.pool;
+      const ppl = autoPeopleOn() ? null : new Set();
+      const files = pool.filter(x => x.key && x.key.startsWith('f:')).map(x => x.key.slice(2));
+      const ovs = pool.filter(x => x.key && x.key.startsWith('ov:')).map(x => x.key.slice(3));
+      let badF, badO;
+      try { badF = await unsafeFiles(files, fetch, ppl); badO = await unsafeOpenverse(ovs, fetch, ppl); }
+      catch (e) { logErr('safety', e); continue; }   // 調べられなかった本は次の機会に
+      const norm = f => String(f).replace(/_/g, ' ').trim();
+      const drop = pool.filter(x => x.key && ((x.key.startsWith('f:') && (badF.has(norm(x.key.slice(2))) || (ppl && ppl.has(norm(x.key.slice(2))) && (x.src !== 'wiki' || /（記事の写真）/.test(x.caption || ''))))) || (x.key.startsWith('ov:') && (badO.has(x.key.slice(3)) || (ppl && ppl.has(x.key.slice(3)))))));
+      const cur = books.find(y => y.id === b.id);
+      if (!cur || !hasAutoImages(cur)) continue;
+      const ids = new Set(drop.map(x => x.blobId));
+      cur.auto.pool = cur.auto.pool.filter(x => !ids.has(x.blobId));
+      cur.auto.ban = [...new Set([...(cur.auto.ban || []), ...drop.map(x => x.key)])];
+      cur.auto.safeV = SAFE_V;
+      if (!cur.auto.pool.length) cur.auto = { none: true, ban: cur.auto.ban, safeV: SAFE_V };
+      await db.putBook(cur);
+      if (ids.size) {
+        await db.deleteBlobs([...ids]).catch(() => { });
+        schedCache.delete(cur.id);
+        if (P.book && P.book.id === cur.id) { P.book = cur; slideShown = undefined; renderImgsButton(); }
+        toast(`「${cur.title}」の写真から、合わない写真を${ids.size}枚外しました`, 6000);
+      }
+    }
+  } finally { safetyBusy = false; }
+}
+
 function queueAutoImages(book, { manual = false } = {}) {
   if (!book || hasImages(book)) return;
   if (!manual) {
@@ -514,7 +550,7 @@ async function collectAutoImages(book, manual) {
   const old = (still.auto && still.auto.pool || []).map(x => x.blobId);
   const ban = (still.auto && still.auto.ban) || [];
   const themes = (notes.themes || []).slice(0, 3);
-  still.auto = pool.length ? { pool, ban, themes, at: Date.now() } : { none: true, ban, at: Date.now() };
+  still.auto = pool.length ? { pool, ban, themes, at: Date.now(), safeV: SAFE_V } : { none: true, ban, at: Date.now(), safeV: SAFE_V };
   await db.putBook(still);
   await db.deleteBlobs(old).catch(() => { });
   schedCache.delete(still.id);
@@ -1130,7 +1166,7 @@ window.addEventListener('pagehide', saveNow);
 window.addEventListener('pageshow', (e) => { if (e.persisted) { db.reset(); refreshOverlay(); } });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') saveNow();
-  else { db.reset(); renderPlayer(); refreshOverlay(); if (!$('library').hidden) renderLibrary(); sweepExpired(); bgmSync(); }
+  else { db.reset(); renderPlayer(); refreshOverlay(); if (!$('library').hidden) renderLibrary(); sweepExpired(); bgmSync(); checkOldPhotos().catch(() => { }); }
   wakeSync();
 });
 
@@ -1818,7 +1854,7 @@ async function openSettings() {
       secRow.append(sb);
     }
     body.append(secRow);
-    body.append(el('p', 'muted', '本のあちこちに出てくる言葉から「この本のテーマ」（例：バレエ・ダンサー）を見つけて雰囲気の写真を集め、場所・建物・作品・行事などの名前が出てきたところでは、その写真を出します（本を取り込んだとき・開いたときに、本の長さに合わせて40〜120枚）。「ワークショップ」「花屋」のような一般的な言葉の写真は使いません。集め先は、ウィキペディア・ウィキメディア・コモンズ・Openverse（Flickr などの写真）と、鍵を貼ったときは Pixabay です。'));
+    body.append(el('p', 'muted', '本のあちこちに出てくる言葉から「この本のテーマ」（例：バレエ・ダンサー）を見つけて雰囲気の写真を集め、場所・建物・作品・行事などの名前が出てきたところでは、その写真を出します（本を取り込んだとき・開いたときに、本の長さに合わせて40〜120枚）。「ワークショップ」「花屋」のような一般的な言葉の写真や、性的な写真・裸の写真は使いません（コモンズの分類・写真の名前・タグで見分けます）。集め先は、ウィキペディア・ウィキメディア・コモンズ・Openverse（Flickr などの写真）と、鍵を貼ったときは Pixabay です。'));
     body.append(el('p', 'muted', '人物の写真：オンにすると、実在の人の名前が出てきたところで、その人のウィキペディアの写真を出します（自伝・『私の履歴書』向け）。小説では作中の人物と関係のない写真になりやすいので、初めはオフです。変えたあと、前に集めた本は、本の「…」→「写真を集め直す」で入れ替わります。合わない写真は、写真を押して全画面にし「この写真を外す」で外せます。'));
     // 写真サイトの鍵（Pexels・Pixabay）
     body.append(el('h3', 'set-h', '写真サイトの鍵（無料・なくても使えます）'));
@@ -1951,6 +1987,7 @@ async function start() {
   // 期限の来た本を消す（前回開いていた本も、ここなら消せる）
   await sweepExpired().catch(() => { });
   if (libraryOk) askLegacyOnce();
+  if (libraryOk) setTimeout(() => checkOldPhotos().catch(e => logErr('safety', e)), 2500);   // 前に集めた写真の点検（1回だけ）
   // 前回聞いていた本をすぐ再開できるように用意だけしておく（自動では鳴らさない）
   const last = localStorage.getItem('kk.last');
   const b = books.find(x => x.id === last);
