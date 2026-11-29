@@ -19,7 +19,7 @@ export const PEOPLE = new RegExp([
   'portrait|headshot|selfie|\\bpeople\\b|\\bpersons?\\b|\\bm[ae]n\\b|\\bwom[ae]n\\b|\\bgirls?\\b|\\bboys?\\b|\\bguys?\\b|\\blad(y|ies)\\b|\\bgentlem[ae]n\\b|\\bmale\\b|\\bfemale\\b',
   '\\bchild(ren)?\\b|\\bkids?\\b|\\bbab(y|ies)\\b|\\bteen|student|\\bpupils?\\b|schoolboy|\\bfamil(y|ies)\\b|\\bcouples?\\b|\\bbride|\\bgroom\\b|wedding|\\bfriends\\b|\\bmembers?\\b|graduat|\\bclass of\\b',
   'actors?\\b|actress|singers?\\b|dancers?\\b|performer|musician|\\bband\\b|politician|president|minister|\\bmayor\\b|\\bofficers?\\b|\\bpolice|soldier|\\btroops?\\b|recruits?\\b|cadets?\\b|marines?\\b|sailors?\\b|airm[ae]n|seabees|\\busmc\\b|\\bnavy\\b|\\barmy\\b',
-  'workers?\\b|employee|engineer|scientist|\\bself\\b|self-portrait|\\bstaff\\b|volunteer|nurses?\\b|doctors?\\b|teachers?\\b|\\bchefs?\\b|waiter|waitress|businessm|\\bplayers?\\b|athlete|\\bteam\\b|\\bcrowd|audience|spectator|participants?|attendees?|delegat|listen(s|ing)?\\b',
+  'workers?\\b|employee|engineer|scientist|self-portrait|\\bstaff\\b|volunteer|nurses?\\b|doctors?\\b|teachers?\\b|\\bchefs?\\b|waiter|waitress|businessm|\\bplayers?\\b|athlete|\\bteam\\b|\\bcrowd|audience|spectator|participants?|attendees?|delegat|listen(s|ing)?\\b',
   '\\bbirths\\b|\\bdeaths\\b|\\(born|award|ceremon|interview|press conference|\\bvisit(s|ed|ing)?\\b|festival|concert|parade|protest|demonstrat|\\bfaces?\\b|smil(e|ing)|\\bpos(e|es|ing)\\b|model\\b|cosplay',
   '肖像|人物|人々|人たち|ポートレート|女性|男性|女の子|男の子|少女|少年|子供|子ども|こども|赤ちゃん|家族|親子|カップル|夫婦|学生|生徒|児童|ビジネスマン|サラリーマン|モデル|笑顔|群衆|観客|兵士|警察官|ダンサー|選手|女子|男子|美人|美女|コスプレ|花嫁|若者|老人|高齢者|人間',
   '(^|[,、，\\s])(人|顔|女|男|子)($|[,、，\\s])',
