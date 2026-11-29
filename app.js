@@ -4,7 +4,7 @@ import { AUDIO_EXT, IMAGE_EXT, SUB_EXT, extOf, baseName, mimeOf, parseAudioMeta,
 import * as db from './db.js';
 import { planAutoImages, unsafeFiles, unsafeOpenverse, wikiCredits, creditText, autoSchedule, testKey } from './auto.js';
 
-const VERSION = '0.9.3';
+const VERSION = '0.9.4';
 const $ = (id) => document.getElementById(id);
 const audio = $('audio');
 const RATES = [0.75, 1, 1.1, 1.25, 1.5, 1.75, 2];
@@ -85,10 +85,12 @@ function hideBusy() { $('busy').hidden = true; }
 function openSheet(build) {
   const body = $('sheetBody');
   body.replaceChildren();
+  body.classList.remove('gal-body');
+  if (galleryBook) closeGallery();
   build(body);
   $('sheet').hidden = false;
 }
-function closeSheet() { $('sheet').hidden = true; $('sheetBody').replaceChildren(); }
+function closeSheet() { $('sheet').hidden = true; $('sheetBody').replaceChildren(); $('sheetBody').classList.remove('gal-body'); closeGallery(); }
 $('sheet').addEventListener('click', (e) => { if (e.target === $('sheet')) closeSheet(); });
 
 function actions(parent, list) {
@@ -259,6 +261,7 @@ function bookMenu(b) {
         if (b.auto) { delete b.auto.off; delete b.auto.none; }
         queueAutoImages(b, { manual: true });
       });
+      if (hasAutoImages(b)) add(`集めた写真を見る（${b.auto.pool.length}枚）`, () => openGallery(b));
       if (hasAutoImages(b)) add('集めた写真を外す', async () => {
         closeSheet();
         const ids = b.auto.pool.map(x => x.blobId);
@@ -537,7 +540,7 @@ async function collectAutoImages(book, manual) {
         if (!(await canDecode(blob))) throw new Error('decode');
         await db.putBlob(blobId, blob);
         await checkSaved(blobId, buf.byteLength);
-        pool.push({ blobId, term: x.term, file: x.file, t: x.t, src: x.src || 'wiki', key: x.key, kind: x.kind, caption: creditText(x.label || x.term, x.fileName ? credits.get(x.fileName) : x.credit, x.site), order: plan.indexOf(x) });
+        pool.push({ blobId, term: x.term, file: x.file, t: x.t, src: x.src || 'wiki', key: x.key, kind: x.kind, lead: !!x.lead, caption: creditText(x.label || x.term, x.fileName ? credits.get(x.fileName) : x.credit, x.site), order: plan.indexOf(x) });
       } catch { await db.deleteBlobs([blobId]).catch(() => { }); }
     }
   };
@@ -1699,6 +1702,7 @@ $('slide').onclick = () => {
   $('viewerCap').textContent = $('slideCap').hidden ? '' : $('slideCap').textContent;
   $('viewerDel').hidden = !(hasAutoImages(P.book) && !hasImages(P.book) && P.book.auto.pool.some(x => x.blobId === slideShown));
   $('viewer').dataset.id = slideShown;
+  $('viewer').dataset.book = P.book ? P.book.id : '';
   $('viewer').hidden = false;
 };
 $('viewer').onclick = () => { $('viewer').hidden = true; };
@@ -1706,24 +1710,91 @@ $('viewer').onclick = () => { $('viewer').hidden = true; };
 $('viewerDel').onclick = async (e) => {
   e.stopPropagation();
   const id = $('viewer').dataset.id;
-  const b = P.book;
+  const b = books.find(y => y.id === $('viewer').dataset.book) || P.book;
   $('viewer').hidden = true;
-  if (!b || !hasAutoImages(b)) return;
+  const msg = await removeAutoPhoto(b, id);
+  if (msg) { toast(msg); if (galleryBook && galleryBook.id === b.id) renderGallery(); }
+};
+// 集めた写真を1枚外す（集め直しても使わない）。知らせの文を返す
+async function removeAutoPhoto(b, id) {
+  if (!b || !hasAutoImages(b)) return null;
   const x = b.auto.pool.find(y => y.blobId === id);
-  if (!x) return;
+  if (!x) return null;
   b.auto.pool = b.auto.pool.filter(y => y.blobId !== id);
   // 記事の代表画像なら言葉ごと、それ以外はその写真だけを、集め直しても使わない
-  const lead = (x.src || 'wiki') === 'wiki' && !/（記事の写真）/.test(x.caption || '');
+  const lead = x.lead != null ? x.lead : ((x.src || 'wiki') === 'wiki' && !/（記事の写真）/.test(x.caption || ''));
   const add = lead || !x.key ? [x.term] : [x.key];
   b.auto.ban = [...new Set([...(b.auto.ban || []), ...add])];
-  if (!b.auto.pool.length) b.auto = { none: true, ban: b.auto.ban };
+  if (!b.auto.pool.length) b.auto = { none: true, ban: b.auto.ban, safeV: b.auto.safeV };
   await db.putBook(b);
   await db.deleteBlobs([id]).catch(() => { });
+  if (imgUrls.has(id)) { URL.revokeObjectURL(imgUrls.get(id)); imgUrls.delete(id); }
   schedCache.delete(b.id);
-  slideShown = undefined;
-  renderImgsButton();
-  toast(lead || !x.key ? `「${x.term}」の写真を外しました` : 'この写真を外しました');
-};
+  if (P.book && P.book.id === b.id) { P.book = b; slideShown = undefined; renderImgsButton(); }
+  renderLibrary();
+  return lead || !x.key ? `「${x.term}」の写真を外しました` : 'この写真を外しました';
+}
+
+// ---------------- 集めた写真の一覧 ----------------
+const SRC_LABEL = { wiki: 'ウィキペディア', commons: 'コモンズ', openverse: 'Openverse', pexels: 'Pexels', pixabay: 'Pixabay' };
+let galleryBook = null, galleryUrls = [];
+function closeGallery() { for (const u of galleryUrls) URL.revokeObjectURL(u); galleryUrls = []; galleryBook = null; }
+function openGallery(b) {
+  openSheet(body => { galleryBook = b; body.classList.add('gal-body'); renderGallery(body); });
+}
+function where(b, x) {
+  if (x.file == null || x.t == null || x.kind === 'theme') return '合間';
+  const t = fileOffset(b, x.file) + x.t;
+  return t < 60 ? '最初' : `${t >= 3600 ? Math.floor(t / 3600) + '時間' : ''}${Math.floor(t % 3600 / 60)}分ごろ`;
+}
+function renderGallery(body = $('sheetBody')) {
+  const b = galleryBook;
+  if (!b || $('sheet').hidden) return;
+  for (const u of galleryUrls) URL.revokeObjectURL(u);
+  galleryUrls = [];
+  body.replaceChildren();
+  const pool = hasAutoImages(b) ? b.auto.pool : [];
+  body.append(el('h2', null, `集めた写真（${pool.length}枚）`));
+  body.append(el('p', 'muted', '押すと大きく見られます。合わない写真は［外す］で消せます（集め直しても使いません）。「合間」は場所に関係なく回して出す写真です。'));
+  const grid = el('div', 'gal');
+  // 小さな絵は見えてきたものから読む（iPad のメモリを使いすぎない）
+  const io = 'IntersectionObserver' in window ? new IntersectionObserver((ents) => {
+    for (const en of ents) if (en.isIntersecting) { io.unobserve(en.target); en.target._load(); }
+  }, { root: $('sheetBody').parentElement, rootMargin: '300px' }) : null;
+  for (const x of pool) {
+    const cell = el('div', 'gal-cell');
+    const img = el('img'); img.alt = '';
+    img.decoding = 'async';
+    const cap = (x.caption || '').split('　')[0];
+    const meta = el('div', 'gal-meta');
+    meta.append(el('span', 'gal-cap', cap), el('span', 'gal-src', `${SRC_LABEL[x.src || 'wiki'] || x.src}・${where(b, x)}`));
+    const del = el('button', 'gal-del', '外す');
+    del.onclick = async (e) => {
+      e.stopPropagation();
+      const msg = await removeAutoPhoto(b, x.blobId);
+      if (msg) { toast(msg); cell.remove(); body.querySelector('h2').textContent = `集めた写真（${b.auto && b.auto.pool ? b.auto.pool.length : 0}枚）`; }
+    };
+    img.onclick = () => {
+      if (!img.src) return;
+      $('viewerImg').src = img.src;
+      $('viewerCap').textContent = x.caption || '';
+      $('viewerDel').hidden = false;
+      $('viewer').dataset.id = x.blobId;
+      $('viewer').dataset.book = b.id;
+      $('viewer').hidden = false;
+    };
+    cell._load = async () => {
+      const blob = await db.getBlob(x.blobId).catch(() => null);
+      if (!blob || !blob.size || galleryBook !== b) { cell.classList.add('gal-bad'); return; }
+      const u = URL.createObjectURL(blob); galleryUrls.push(u); img.src = u;
+    };
+    cell.append(img, meta, del);
+    grid.append(cell);
+    if (io) io.observe(cell); else cell._load();
+  }
+  body.append(grid);
+  actions(body, [['閉じる', 'cancel', closeSheet]]);
+}
 
 function renderRate() { $('btnRate').textContent = `速さ ${rate % 1 ? rate : rate.toFixed(1)}×`; }
 $('btnRate').onclick = () => {

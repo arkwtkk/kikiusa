@@ -569,7 +569,7 @@ export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin =
     if (!people && !x.lead && ((x.fileName && ppl.has(normFile(x.fileName))) || isPeople(x.label, x.meta))) return false;
     return true;
   });
-  for (const x of safe) { delete x.lead; delete x.meta; }
+  for (const x of safe) delete x.meta;
   safe.notes = notes;
   return safe;
 }
