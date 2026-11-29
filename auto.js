@@ -12,14 +12,14 @@ const HDR = { headers: { 'Api-User-Agent': 'KikiUsa (https://arkwtkk.github.io/k
 
 // ---- 性的な写真・裸の写真を使わない ----
 // ファイル名・説明・タグ・コモンズの分類にこの言葉があれば使わない（英語・日本語）
-export const NSFW = /(nud(e|es|ity|ism|ist)|naked|penis|phall|vagin|vulv|clitor|labia|genital|testic|scrot|foreskin|circumcis|erotic|porn|\bsex(ual|uality|y|ed|ing)?\b|masturb|ejacul|erect(ion|ile)|semen|sperm|nipple|breast|topless|bottomless|buttock|\bbutt\b|\banus\b|\banal\b|intercourse|coitus|fetish|bdsm|bondage|lingerie|underwear|bikini|strip(per|tease|ping)|hentai|nsfw|\bxxx\b|orgasm|condom|dildo|\bdick\b|\bcock\b|pussy|\btits?\b|boob|obscen|lewd|bath(ing|er)s?\b|sauna|onsen|hottie|\bbabes?\b|glamou?r|gravure|pin-?up|\bjk\b|schoolgirl|nazi|hitler|swastika|hakenkreuz|wehrmacht|auschwitz|birkenau|dachau|theresienstadt|buchenwald|treblinka|holocaust|concentration camp|arbeit macht frei|genocide|massacre|corpse|dead bod|\bgore\b|execution|lynch|裸|ヌード|性器|陰茎|陰部|陰毛|男根|女陰|性交|性行為|ポルノ|乳房|乳首|おっぱい|エロ|わいせつ|猥褻|春画|下着|入浴|混浴|グラビア|セクシー|女子高生|ナチ|死体|遺体|強制収容所|虐殺)/i;
+export const NSFW = /(nud(e|es|ity|ism|ist)|naked|penis|phall|vagin|vulv|clitor|labia|genital|testic|scrot|foreskin|circumcis|erotic|porn|\bsex(ual|uality|y|ed|ing)?\b|masturb|ejacul|erect(ion|ile)|semen|sperm|nipple|breast|topless|bottomless|buttock|\bbutt\b|\banus\b|\banal\b|intercourse|coitus|fetish|bdsm|bondage|lingerie|underwear|bikini|strip(per|tease|ping)|hentai|nsfw|\bxxx\b|orgasm|condom|dildo|\bdick\b|\bcock\b|pussy|\btits?\b|boob|obscen|lewd|bath(ing|er)s?\b|sauna|onsen|hottie|\bbabes?\b|glamou?r|gravure|pin-?up|\bjk\b|schoolgirl|nazi|hitler|swastika|hakenkreuz|wehrmacht|auschwitz|birkenau|dachau|theresienstadt|buchenwald|treblinka|holocaust|concentration camp|arbeit macht frei|macht arbeit frei|cleavage|upskirt|panties|thong|genocide|massacre|corpse|dead bod|\bgore\b|execution|lynch|裸|ヌード|性器|陰茎|陰部|陰毛|男根|女陰|性交|性行為|ポルノ|乳房|乳首|おっぱい|エロ|わいせつ|猥褻|春画|下着|入浴|混浴|グラビア|セクシー|女子高生|ナチ|死体|遺体|強制収容所|虐殺)/i;
 export const isUnsafe = (...texts) => texts.some(t => t && NSFW.test(String(t).replace(/_/g, ' ')));
 // 人が主役の写真（肖像・人々・授賞式など）。「人物の写真も集める」がオフのときは使わない
 export const PEOPLE = new RegExp([
   'portrait|headshot|selfie|\\bpeople\\b|\\bpersons?\\b|\\bm[ae]n\\b|\\bwom[ae]n\\b|\\bgirls?\\b|\\bboys?\\b|\\bguys?\\b|\\blad(y|ies)\\b|\\bgentlem[ae]n\\b|\\bmale\\b|\\bfemale\\b',
   '\\bchild(ren)?\\b|\\bkids?\\b|\\bbab(y|ies)\\b|\\bteen|student|\\bpupils?\\b|schoolboy|\\bfamil(y|ies)\\b|\\bcouples?\\b|\\bbride|\\bgroom\\b|wedding|\\bfriends\\b|\\bmembers?\\b|graduat|\\bclass of\\b',
   'actors?\\b|actress|singers?\\b|dancers?\\b|performer|musician|\\bband\\b|politician|president|minister|\\bmayor\\b|\\bofficers?\\b|\\bpolice|soldier|\\btroops?\\b|recruits?\\b|cadets?\\b|marines?\\b|sailors?\\b|airm[ae]n|seabees|\\busmc\\b|\\bnavy\\b|\\barmy\\b',
-  'workers?\\b|employee|\\bstaff\\b|volunteer|nurses?\\b|doctors?\\b|teachers?\\b|\\bchefs?\\b|waiter|waitress|businessm|\\bplayers?\\b|athlete|\\bteam\\b|\\bcrowd|audience|spectator|participants?|attendees?|delegat|listen(s|ing)?\\b',
+  'workers?\\b|employee|engineer|scientist|\\bself\\b|self-portrait|\\bstaff\\b|volunteer|nurses?\\b|doctors?\\b|teachers?\\b|\\bchefs?\\b|waiter|waitress|businessm|\\bplayers?\\b|athlete|\\bteam\\b|\\bcrowd|audience|spectator|participants?|attendees?|delegat|listen(s|ing)?\\b',
   '\\bbirths\\b|\\bdeaths\\b|\\(born|award|ceremon|interview|press conference|\\bvisit(s|ed|ing)?\\b|festival|concert|parade|protest|demonstrat|\\bfaces?\\b|smil(e|ing)|\\bpos(e|es|ing)\\b|model\\b|cosplay',
   '肖像|人物|人々|人たち|ポートレート|女性|男性|女の子|男の子|少女|少年|子供|子ども|こども|赤ちゃん|家族|親子|カップル|夫婦|学生|生徒|児童|ビジネスマン|サラリーマン|モデル|笑顔|群衆|観客|兵士|警察官|ダンサー|選手|女子|男子|美人|美女|コスプレ|花嫁|若者|老人|高齢者|人間',
   '(^|[,、，\\s])(人|顔|女|男|子)($|[,、，\\s])',
@@ -410,13 +410,15 @@ export async function classify(qids, fetchFn = fetch) {
   return out;
 }
 
+// テーマにしない言葉（気持ち・働き方など、写真にすると本と関係のない物になりやすい。アルバイト → 英語の記事名「Arbeit」でドイツの職業安定所の写真になった）
+const THEME_STOP = new Set('アルバイト パート バイト 部屋 感情 怒り 気持ち 記憶 恋愛 恋 愛 夢 希望 不安 会話 生活 仕事 職場 性別 自分 大人 人間 性格 関係 想像 世界 現実'.split(' '));
 // 本のテーマの候補：本のあちこち（区切りの15%以上）に出る言葉。『spring』ならバレエ・ダンサー・振付
 export function themeCandidates(wins, n = 12) {
   const N = wins.length;
   const tf = new Map(), df = new Map();
   for (const w of wins) for (const [k, v] of (w.all || new Map())) { tf.set(k, (tf.get(k) || 0) + v); df.set(k, (df.get(k) || 0) + 1); }
   const minDf = N >= 4 ? Math.max(2, Math.ceil(N * 0.15)) : 1;
-  return [...tf.keys()].filter(k => df.get(k) >= minDf && tf.get(k) >= 3)
+  return [...tf.keys()].filter(k => df.get(k) >= minDf && tf.get(k) >= 3 && !THEME_STOP.has(k))
     .sort((a, b) => (df.get(b) * Math.log(1 + tf.get(b))) - (df.get(a) * Math.log(1 + tf.get(a))))
     .slice(0, n);
 }
