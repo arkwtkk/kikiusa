@@ -321,8 +321,8 @@ export async function wikiArticleImages(title, fetchFn = fetch) {
 // ウィキメディア・コモンズの検索
 // 人物の写真がオフのとき、探す言葉に足す（人が写った写真を探さない）
 export const NO_PEOPLE_Q = ' -people -person -portrait -woman -women -man -men -girl -girls -boy -boys -student -students -children -soldiers -police -officers -crowd -team -family -couple -model';
-export async function commonsSearch(q, fetchFn = fetch, limit = 12, noPeople = false) {
-  const u = `${COMMONS}?action=query&format=json&formatversion=2&origin=*&generator=search&gsrnamespace=6&gsrlimit=${limit}&gsrsearch=${enc(q + ' filetype:bitmap -nude -naked -nudity -penis -vagina -vulva -genitals -erotic -pornography -sexual -topless -breasts' + (noPeople ? NO_PEOPLE_Q : ''))}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=${THUMB}`;
+export async function commonsSearch(q, fetchFn = fetch, limit = 12, noPeople = false, page = 1) {
+  const u = `${COMMONS}?action=query&format=json&formatversion=2&origin=*&generator=search&gsrnamespace=6&gsrlimit=${limit}${page > 1 ? '&gsroffset=' + (page - 1) * limit : ''}&gsrsearch=${enc(q + ' filetype:bitmap -nude -naked -nudity -penis -vagina -vulva -genitals -erotic -pornography -sexual -topless -breasts' + (noPeople ? NO_PEOPLE_Q : ''))}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=${THUMB}`;
   const j = await getJson(fetchFn, u, HDR);
   const pages = ((j.query || {}).pages || []).slice().sort((a, b) => (a.index || 0) - (b.index || 0));
   return pages.map(p => fileCand(p, 'ウィキメディア・コモンズ', 'commons')).filter(Boolean);
@@ -336,8 +336,8 @@ export function ovLicense(r) {
   return l ? `CC ${l.toUpperCase()}${r.license_version ? ' ' + r.license_version : ''}` : '';
 }
 // Openverse（Flickr などのクリエイティブ・コモンズの写真）。英語の言葉で探す
-export async function openverseSearch(q, fetchFn = fetch, n = 10, noPeople = false) {
-  const u = `${OPENVERSE}?q=${enc(q + (noPeople ? NO_PEOPLE_Q : ''))}&page_size=${n}&mature=false`;
+export async function openverseSearch(q, fetchFn = fetch, n = 10, noPeople = false, page = 1) {
+  const u = `${OPENVERSE}?q=${enc(q + (noPeople ? NO_PEOPLE_Q : ''))}&page_size=${n}&mature=false${page > 1 ? '&page=' + page : ''}`;
   const j = await getJson(fetchFn, u);
   return (j.results || []).filter(r => r.url && !(r.width && r.width < 400) && !(r.height && r.height < 250)
     && !/\.(svg|gif|tiff?)(\?|$)/i.test(r.url) && !r.mature
@@ -349,8 +349,8 @@ export async function openverseSearch(q, fetchFn = fetch, n = 10, noPeople = fal
 }
 
 // Pexels（鍵が要る）
-export async function pexelsSearch(q, key, fetchFn = fetch, n = 8, locale = '') {
-  const u = `https://api.pexels.com/v1/search?query=${enc(q)}&per_page=${n}&orientation=landscape${locale ? '&locale=' + locale : ''}`;
+export async function pexelsSearch(q, key, fetchFn = fetch, n = 8, locale = '', page = 1) {
+  const u = `https://api.pexels.com/v1/search?query=${enc(q)}&per_page=${n}&orientation=landscape${locale ? '&locale=' + locale : ''}${page > 1 ? '&page=' + page : ''}`;
   const j = await getJson(fetchFn, u, { headers: { Authorization: key } });
   return (j.photos || []).filter(p => p.src && p.src.large2x && !isUnsafe(p.alt, p.url)).map(p => ({
     thumb: p.src.large2x, w: p.width || 0, h: p.height || 0, key: 'px:' + p.id, src: 'pexels', site: 'Pexels', name: photoName(p.alt), meta: p.alt || '',
@@ -359,8 +359,8 @@ export async function pexelsSearch(q, key, fetchFn = fetch, n = 8, locale = '') 
 }
 
 // Pixabay（鍵が要る）
-export async function pixabaySearch(q, key, fetchFn = fetch, n = 8, lang = '') {
-  const u = `https://pixabay.com/api/?key=${enc(key)}&q=${enc(String(q).slice(0, 100))}&image_type=photo&safesearch=true&per_page=${Math.max(3, n)}${lang ? '&lang=' + lang : ''}`;
+export async function pixabaySearch(q, key, fetchFn = fetch, n = 8, lang = '', page = 1) {
+  const u = `https://pixabay.com/api/?key=${enc(key)}&q=${enc(String(q).slice(0, 100))}&image_type=photo&safesearch=true&per_page=${Math.max(3, n)}${lang ? '&lang=' + lang : ''}${page > 1 ? '&page=' + page : ''}`;
   const j = await getJson(fetchFn, u);
   return (j.hits || []).filter(h => h.largeImageURL && !isUnsafe(h.tags, h.pageURL)).map(h => ({
     thumb: h.largeImageURL, w: h.imageWidth || 0, h: h.imageHeight || 0, key: 'pb:' + h.id, src: 'pixabay', site: 'Pixabay', meta: h.tags || '',
@@ -424,7 +424,9 @@ export function themeCandidates(wins, n = 12) {
 // 本に合う写真を選ぶ（まだダウンロードしない）。
 // 返すのは [{term, label, file(音声の番号)|null, t(秒)|null, thumb, alt?, fileName?, credit?, site, src, key}]
 // 区切りごとに perWin 枚まで：1) 記事の代表画像 2) その言葉の、ほかの集め先の写真を順番に（記事の中の写真・Pexels・Pixabay・コモンズ・Openverse）
-export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin = 3, ban = [], keys = {}, ovMax = 8, interval = 60, people = true, themeMax = 3, avoid = [] } = {}) {
+export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin = 3, ban = [], keys = {}, ovMax = 8, interval = 60, people = true, themeMax = 3, avoid = [], page = 1 } = {}) {
+  // page：追加で集めるとき（2回目以降）は、集め先の検索結果の次のページを使い、テーマも1つずつ増やす（5つまで）
+  themeMax = Math.min(5, themeMax + Math.max(0, page - 1));
   const total = (book.files || []).reduce((s, f) => s + (f.duration || 0), 0) || 60;
   // 区切りの長さ：本の長さ÷（最大枚数÷区切りの枚数）。ただし切り替えの間隔×区切りの枚数より短くしない（出せない写真を集めない）
   const W = Math.max(60, perWin * interval, total / Math.ceil(max / perWin));   // 本の終わりまで行き渡るように（上限なし）
@@ -501,8 +503,8 @@ export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin =
   };
   const stockJobs = (q, ja) => {
     const jobs = [];
-    if (keys.pixabay && !notes.bad.pixabay) jobs.push(['pixabay', () => pixabaySearch(q, keys.pixabay, fetchFn, 10, ja ? 'ja' : '')]);
-    if (keys.pexels && !notes.bad.pexels) jobs.push(['pexels', () => pexelsSearch(q, keys.pexels, fetchFn, 10, ja ? 'ja-JP' : '')]);
+    if (keys.pixabay && !notes.bad.pixabay) jobs.push(['pixabay', () => pixabaySearch(q, keys.pixabay, fetchFn, 10, ja ? 'ja' : '', page)]);
+    if (keys.pexels && !notes.bad.pexels) jobs.push(['pexels', () => pexelsSearch(q, keys.pexels, fetchFn, 10, ja ? 'ja-JP' : '', page)]);
     return jobs;
   };
   const fresh = (c) => c && !usedKey.has(c.key) && !banned.has(c.key) && !(!c.lead && avoidSet.has(c.key)) && !(nameKey(c) && usedName.has(nameKey(c))) && !(c.fileName && usedKey.has('f:' + normFile(c.fileName)));
@@ -529,8 +531,8 @@ export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin =
       if (!person) jobs.push(...stockJobs(info.en || info.title, !info.en));
       jobs.push(['wiki', () => wikiArticleImages(info.title, fetchFn)]);
       if (!person) {
-        jobs.push(['commons', () => commonsSearch(info.en || info.title, fetchFn, 12, !people)]);
-        if (info.en && ovLeft > 0) { ovLeft--; jobs.push(['openverse', () => openverseSearch(info.en, fetchFn, 10, !people)]); }
+        jobs.push(['commons', () => commonsSearch(info.en || info.title, fetchFn, 12, !people, page)]);
+        if (info.en && ovLeft > 0) { ovLeft--; jobs.push(['openverse', () => openverseSearch(info.en, fetchFn, 10, !people, page)]); }
       }
       st = { list: await screen(await runJobs(jobs)), i: 0 };
       ext.set(term, st);
@@ -563,8 +565,8 @@ export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin =
         const q = pre + (info.moved ? term : (info.en || info.title));
         const jobs = [...stockJobs(q, ja)];
         const cq = pre + (info.en || info.title);
-        if (!info.moved) jobs.push(['commons', () => commonsSearch(cq, fetchFn, 20, !people)]);
-        if (!info.moved && info.en && ovLeft > 0) { ovLeft--; jobs.push(['openverse', () => openverseSearch(cq, fetchFn, 20, !people)]); }
+        if (!info.moved) jobs.push(['commons', () => commonsSearch(cq, fetchFn, 20, !people, page)]);
+        if (!info.moved && info.en && ovLeft > 0) { ovLeft--; jobs.push(['openverse', () => openverseSearch(cq, fetchFn, 20, !people, page)]); }
         const list = await screen(await runJobs(jobs));
         return list.map(c => ({ c, info, label: info.moved ? term : info.title }));
       };

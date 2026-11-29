@@ -4,7 +4,7 @@ import { AUDIO_EXT, IMAGE_EXT, SUB_EXT, extOf, baseName, mimeOf, parseAudioMeta,
 import * as db from './db.js';
 import { planAutoImages, unsafeFiles, unsafeOpenverse, wikiCredits, creditText, autoSchedule, testKey, isUnsafe, isPeople } from './auto.js';
 
-const VERSION = '0.9.6';
+const VERSION = '0.9.7';
 const $ = (id) => document.getElementById(id);
 const audio = $('audio');
 const RATES = [0.75, 1, 1.1, 1.25, 1.5, 1.75, 2];
@@ -261,6 +261,10 @@ function bookMenu(b) {
         if (b.auto) { delete b.auto.off; delete b.auto.none; }
         queueAutoImages(b, { manual: true });
       });
+      if (hasAutoImages(b) && b.auto.pool.length < AUTO_CAP) add(`写真をもっと集める（今ある${b.auto.pool.length}枚に足す）`, () => {
+        closeSheet();
+        queueAutoImages(b, { manual: true, add: true });
+      });
       if (hasAutoImages(b)) add(`集めた写真を見る（${b.auto.pool.length}枚）`, () => openGallery(b));
       if (hasAutoImages(b)) add('集めた写真を外す', async () => {
         closeSheet();
@@ -430,6 +434,8 @@ window.addEventListener('unhandledrejection', e => logErr('promise', e.reason));
 
 // ---------------- 写真を自動で集める（ウィキペディア・コモンズ・Openverse・Pexels・Pixabay） ----------------
 // 集める枚数：本の長さに合わせて、5分に1枚くらい（40〜120枚）。長い本で同じ写真ばかりにならないように
+const AUTO_ADD = 40;    // 「写真をもっと集める」1回で足す枚数
+const AUTO_CAP = 300;   // 1冊で持つ写真の上限（1枚 300KB 前後 → 90MB ほど）
 const autoMax = (book) => { const sec = (book.files || []).reduce((a, f) => a + (f.duration || 0), 0); return Math.min(120, Math.max(40, Math.ceil(sec / 300))); };
 const photoKey = (kind) => (localStorage.getItem('kk.key.' + kind) || '').trim();
 const autoPeopleOn = () => localStorage.getItem('kk.autoPeople') === '1';   // 人物の写真（初期はオフ）
@@ -479,14 +485,14 @@ async function checkOldPhotos() {
   } finally { safetyBusy = false; }
 }
 
-function queueAutoImages(book, { manual = false } = {}) {
+function queueAutoImages(book, { manual = false, add = false } = {}) {
   if (!book || hasImages(book)) return;
   if (!manual) {
     if (!autoImgOn() || (book.auto && (book.auto.off || book.auto.pool || book.auto.none))) return;
     if (book.auto && book.auto.failAt && Date.now() - book.auto.failAt < 3600e3) return;
   }
   if (autoQueue.some(x => x.id === book.id)) return;
-  autoQueue.push({ id: book.id, manual });
+  autoQueue.push({ id: book.id, manual, add: add && hasAutoImages(book) });
   runAutoQueue();
 }
 async function runAutoQueue() {
@@ -497,18 +503,23 @@ async function runAutoQueue() {
       const job = autoQueue.shift();
       const book = books.find(b => b.id === job.id);
       if (!book) continue;
-      await collectAutoImages(book, job.manual).catch(() => { });
+      await collectAutoImages(book, job.manual, job.add).catch(() => { });
     }
   } finally { autoBusy = false; }
 }
 // 本の中身から言葉を拾い、写真を本の長さに合わせて40〜120枚ダウンロードして保存する
-async function collectAutoImages(book, manual) {
-  if (manual) toast(`「${book.title}」の写真を集めています…`, 4000);
+async function collectAutoImages(book, manual, adding = false) {
+  adding = adding && hasAutoImages(book);
+  if (manual) toast(adding ? `「${book.title}」の写真を追加で集めています…` : `「${book.title}」の写真を集めています…`, 4000);
   let plan;
+  const page = adding ? (book.auto.rounds || 1) + 1 : 1;
   try {
     // 手で集め直すときは、前に集めた写真（記事の代表画像のほか）を避けて、別の写真を集める
-    const avoid = manual && book.auto && book.auto.pool ? book.auto.pool.filter(x => !x.lead && x.key).map(x => x.key) : [];
-    plan = await planAutoImages(book, { max: autoMax(book), interval: slideSec, people: autoPeopleOn(), ban: (book.auto && book.auto.ban) || [], avoid, keys: { pexels: photoKey('pexels'), pixabay: photoKey('pixabay') } });
+    const avoid = manual && !adding && book.auto && book.auto.pool ? book.auto.pool.filter(x => !x.lead && x.key).map(x => x.key) : [];
+    // 追加で集めるときは、今ある写真（代表画像も）は使わず、集め先の検索結果の次のページから集める
+    const have = adding ? book.auto.pool.map(x => x.key).filter(Boolean) : [];
+    const max = adding ? Math.min(AUTO_ADD, AUTO_CAP - book.auto.pool.length) : autoMax(book);
+    plan = await planAutoImages(book, { max, page, interval: slideSec, people: autoPeopleOn(), ban: [...((book.auto && book.auto.ban) || []), ...have], avoid, keys: { pexels: photoKey('pexels'), pixabay: photoKey('pixabay') } });
   } catch (e) {
     book.auto = { ...(book.auto || {}), failAt: Date.now() };
     await db.putBook(book).catch(() => { });
@@ -553,8 +564,27 @@ async function collectAutoImages(book, manual) {
   // 本が消されていたら捨てる
   const still = books.find(b => b.id === book.id);
   if (!still || hasImages(still)) { await db.deleteBlobs(pool.map(x => x.blobId)).catch(() => { }); return; }
-  const old = (still.auto && still.auto.pool || []).map(x => x.blobId);
   const ban = (still.auto && still.auto.ban) || [];
+  if (adding) {
+    // 今ある写真に足す（集めている間に「集めた写真を外す」をしていたら捨てる）
+    if (!hasAutoImages(still)) { await db.deleteBlobs(pool.map(x => x.blobId)).catch(() => { }); return; }
+    const before = still.auto.pool.length;
+    const keys = new Set(still.auto.pool.map(x => x.key));
+    const fresh = pool.filter(x => !keys.has(x.key));
+    await db.deleteBlobs(pool.filter(x => keys.has(x.key)).map(x => x.blobId)).catch(() => { });
+    still.auto.pool = [...still.auto.pool, ...fresh];
+    still.auto.rounds = page;
+    still.auto.themes = [...new Set([...(still.auto.themes || []), ...(notes.themes || [])])].slice(0, 6);
+    still.auto.at = Date.now();
+    await db.putBook(still);
+    schedCache.delete(still.id);
+    if (P.book && P.book.id === still.id) { P.book = still; renderImgsButton(); }
+    renderLibrary();
+    if (fresh.length) toast(`「${still.title}」の写真を${fresh.length}枚足しました（全部で${still.auto.pool.length}枚、${srcSummary(fresh)}）`, 6000);
+    else toast(`これ以上は見つかりませんでした（今の${before}枚のまま）`, 6000);
+    return;
+  }
+  const old = (still.auto && still.auto.pool || []).map(x => x.blobId);
   const themes = (notes.themes || []).slice(0, 3);
   still.auto = pool.length ? { pool, ban, themes, at: Date.now(), safeV: SAFE_V } : { none: true, ban, at: Date.now(), safeV: SAFE_V };
   await db.putBook(still);
@@ -1928,7 +1958,7 @@ async function openSettings() {
       secRow.append(sb);
     }
     body.append(secRow);
-    body.append(el('p', 'muted', '本のあちこちに出てくる言葉から「この本のテーマ」（例：バレエ・ダンサー）を見つけて雰囲気の写真を集め、場所・建物・作品・行事などの名前が出てきたところでは、その写真を出します（本を取り込んだとき・開いたときに、本の長さに合わせて40〜120枚）。「ワークショップ」「花屋」のような一般的な言葉の写真や、性的な写真・裸の写真は使いません（コモンズの分類・写真の名前・タグで見分けます）。集め先は、ウィキペディア・ウィキメディア・コモンズ・Openverse（Flickr などの写真）と、鍵を貼ったときは Pixabay です。'));
+    body.append(el('p', 'muted', '本のあちこちに出てくる言葉から「この本のテーマ」（例：バレエ・ダンサー）を見つけて雰囲気の写真を集め、場所・建物・作品・行事などの名前が出てきたところでは、その写真を出します（本を取り込んだとき・開いたときに、本の長さに合わせて40〜120枚。足りなければ、本の「…」→「写真をもっと集める」で40枚ずつ、1冊300枚まで足せます）。「ワークショップ」「花屋」のような一般的な言葉の写真や、性的な写真・裸の写真は使いません（コモンズの分類・写真の名前・タグで見分けます）。集め先は、ウィキペディア・ウィキメディア・コモンズ・Openverse（Flickr などの写真）と、鍵を貼ったときは Pixabay です。'));
     body.append(el('p', 'muted', '人物の写真：オンにすると、実在の人の名前が出てきたところで、その人のウィキペディアの写真を出します（自伝・『私の履歴書』向け）。小説では作中の人物と関係のない写真になりやすいので、初めはオフです。変えたあと、前に集めた本は、本の「…」→「写真を集め直す」で入れ替わります。合わない写真は、写真を押して全画面にし「この写真を外す」で外せます。'));
     // 写真サイトの鍵（Pexels・Pixabay）
     body.append(el('h3', 'set-h', '写真サイトの鍵（無料・なくても使えます）'));
