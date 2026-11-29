@@ -2,9 +2,9 @@
 import { AUDIO_EXT, IMAGE_EXT, SUB_EXT, extOf, baseName, mimeOf, parseAudioMeta, parseSubtitles, cueAt,
   isImagePack, imagePackBase, readZip, zipEntryBlob, parseImageManifest, imageAt, normDate } from './parse.js';
 import * as db from './db.js';
-import { planAutoImages, unsafeFiles, unsafeOpenverse, wikiCredits, creditText, autoSchedule, testKey, isUnsafe, isPeople } from './auto.js';
+import { planAutoImages, planThemeImages, splitThemes, unsafeFiles, unsafeOpenverse, wikiCredits, creditText, autoSchedule, testKey, isUnsafe, isPeople } from './auto.js';
 
-const VERSION = '0.9.7';
+const VERSION = '0.9.8';
 const $ = (id) => document.getElementById(id);
 const audio = $('audio');
 const RATES = [0.75, 1, 1.1, 1.25, 1.5, 1.75, 2];
@@ -265,6 +265,7 @@ function bookMenu(b) {
         closeSheet();
         queueAutoImages(b, { manual: true, add: true });
       });
+      if (!hasAutoImages(b) || b.auto.pool.length < AUTO_CAP) add('テーマを決めて写真を集める', () => askThemes(b));
       if (hasAutoImages(b)) add(`集めた写真を見る（${b.auto.pool.length}枚）`, () => openGallery(b));
       if (hasAutoImages(b)) add('集めた写真を外す', async () => {
         closeSheet();
@@ -288,6 +289,73 @@ function bookMenu(b) {
     body.append(info, opts);
     actions(body, [['閉じる', 'cancel', closeSheet]]);
   });
+}
+
+// テーマを決めて集める（v0.9.8）：入れた言葉で写真を探し、今ある写真に足す
+function askThemes(b) {
+  openSheet(body => {
+    body.append(el('h2', null, 'テーマを決めて写真を集める'));
+    body.append(el('p', 'muted', '写真にしたい言葉を入れてください。「、」で区切ると別々のテーマ、空白で区切ると組み合わせて探します（例：「花、薔薇 庭、東京駅 夜景」）。今ある写真に40枚まで足します（場所に縛らず、合間に出します）。'));
+    const input = el('input', 'field'); input.type = 'text'; input.placeholder = '例：花、東京駅 夜景';
+    const used = (b.auto && b.auto.mine) || [];
+    if (used.length) input.value = used.slice(-3).join('、');
+    body.append(input);
+    const sug = [...new Set([...used, ...((b.auto && b.auto.themes) || [])])].slice(0, 8);
+    if (sug.length) {
+      const row = el('div', 'theme-sug');
+      row.append(el('span', 'muted', '前のテーマ：'));
+      for (const t of sug) {
+        const c = el('button', 'chip', t);
+        c.onclick = () => { const cur = splitThemes(input.value); if (!cur.includes(t)) input.value = [...cur, t].join('、'); input.focus(); };
+        row.append(c);
+      }
+      body.append(row);
+    }
+    if (!autoPeopleOn()) body.append(el('p', 'muted', '「人物の写真も集める」がオフなので、人が写った写真は使いません。'));
+    actions(body, [
+      ['やめる', 'cancel', closeSheet],
+      ['集める', 'go', () => {
+        const themes = splitThemes(input.value);
+        if (!themes.length) { input.focus(); return; }
+        closeSheet();
+        if (b.auto) { delete b.auto.off; delete b.auto.none; }
+        queueAutoImages(b, { manual: true, themes });
+      }],
+    ]);
+    setTimeout(() => input.focus(), 50);
+  });
+}
+async function collectThemeImages(book, themes) {
+  toast(`「${themes.join('・')}」の写真を集めています…`, 4000);
+  const cur = hasAutoImages(book) ? book.auto : null;
+  const rounds = (cur && cur.mineRounds) || {};
+  const page = Object.fromEntries(themes.map(t => [t, (rounds[t] || 0) + 1]));
+  const have = cur ? cur.pool.map(x => x.key).filter(Boolean) : [];
+  const max = Math.min(AUTO_ADD, AUTO_CAP - (cur ? cur.pool.length : 0));
+  let plan;
+  try {
+    plan = await planThemeImages(themes, { max, page, people: autoPeopleOn(), ban: [...((book.auto && book.auto.ban) || []), ...have], keys: { pexels: photoKey('pexels'), pixabay: photoKey('pixabay') } });
+  } catch (e) { toast('写真を集められませんでした（ネットにつながっているか確かめてください）', 6000); return; }
+  const pool = await downloadPlan(book, plan);
+  const still = books.find(b => b.id === book.id);
+  if (!still || hasImages(still)) { await db.deleteBlobs(pool.map(x => x.blobId)).catch(() => { }); return; }
+  const base = hasAutoImages(still) ? still.auto : { pool: [], ban: (still.auto && still.auto.ban) || [], safeV: SAFE_V };
+  const keys = new Set(base.pool.map(x => x.key));
+  const fresh = pool.filter(x => !keys.has(x.key));
+  await db.deleteBlobs(pool.filter(x => keys.has(x.key)).map(x => x.blobId)).catch(() => { });
+  const mr = { ...(base.mineRounds || {}) };
+  for (const t of themes) mr[t] = page[t];
+  still.auto = { ...base, pool: [...base.pool, ...fresh], mine: [...new Set([...(base.mine || []), ...themes])].slice(-12), mineRounds: mr, at: Date.now() };
+  if (!still.auto.pool.length) still.auto = { none: true, ban: base.ban || [], mine: still.auto.mine, mineRounds: mr, at: Date.now(), safeV: SAFE_V };
+  await db.putBook(still);
+  schedCache.delete(still.id);
+  if (P.book && P.book.id === still.id) { P.book = still; renderImgsButton(); }
+  renderLibrary();
+  const notes = plan.notes || {};
+  const badKey = ['pexels', 'pixabay'].filter(k => notes.bad && notes.bad[k]).map(k => k === 'pexels' ? 'Pexels' : 'Pixabay');
+  const none = themes.filter(t => !fresh.some(x => x.term === t));
+  if (fresh.length) toast(`写真を${fresh.length}枚足しました（全部で${still.auto.pool.length}枚、${srcSummary(fresh)}）${none.length ? `。「${none.join('・')}」は見つかりませんでした` : ''}${badKey.length ? `。${badKey.join('・')} の鍵が使えませんでした` : ''}`, 7000);
+  else toast(`「${themes.join('・')}」の写真は見つかりませんでした${autoPeopleOn() ? '' : '（人が写った写真は使いません）'}。ほかの言葉で試してください`, 7000);
 }
 
 function renameBook(b) {
@@ -485,14 +553,14 @@ async function checkOldPhotos() {
   } finally { safetyBusy = false; }
 }
 
-function queueAutoImages(book, { manual = false, add = false } = {}) {
+function queueAutoImages(book, { manual = false, add = false, themes = null } = {}) {
   if (!book || hasImages(book)) return;
   if (!manual) {
     if (!autoImgOn() || (book.auto && (book.auto.off || book.auto.pool || book.auto.none))) return;
     if (book.auto && book.auto.failAt && Date.now() - book.auto.failAt < 3600e3) return;
   }
   if (autoQueue.some(x => x.id === book.id)) return;
-  autoQueue.push({ id: book.id, manual, add: add && hasAutoImages(book) });
+  autoQueue.push({ id: book.id, manual, add: add && hasAutoImages(book), themes });
   runAutoQueue();
 }
 async function runAutoQueue() {
@@ -503,31 +571,14 @@ async function runAutoQueue() {
       const job = autoQueue.shift();
       const book = books.find(b => b.id === job.id);
       if (!book) continue;
-      await collectAutoImages(book, job.manual, job.add).catch(() => { });
+      if (job.themes) await collectThemeImages(book, job.themes).catch((e) => logErr('themes', e));
+      else await collectAutoImages(book, job.manual, job.add).catch(() => { });
     }
   } finally { autoBusy = false; }
 }
-// 本の中身から言葉を拾い、写真を本の長さに合わせて40〜120枚ダウンロードして保存する
-async function collectAutoImages(book, manual, adding = false) {
-  adding = adding && hasAutoImages(book);
-  if (manual) toast(adding ? `「${book.title}」の写真を追加で集めています…` : `「${book.title}」の写真を集めています…`, 4000);
-  let plan;
-  const page = adding ? (book.auto.rounds || 1) + 1 : 1;
-  try {
-    // 手で集め直すときは、前に集めた写真（記事の代表画像のほか）を避けて、別の写真を集める
-    const avoid = manual && !adding && book.auto && book.auto.pool ? book.auto.pool.filter(x => !x.lead && x.key).map(x => x.key) : [];
-    // 追加で集めるときは、今ある写真（代表画像も）は使わず、集め先の検索結果の次のページから集める
-    const have = adding ? book.auto.pool.map(x => x.key).filter(Boolean) : [];
-    const max = adding ? Math.min(AUTO_ADD, AUTO_CAP - book.auto.pool.length) : autoMax(book);
-    plan = await planAutoImages(book, { max, page, interval: slideSec, people: autoPeopleOn(), ban: [...((book.auto && book.auto.ban) || []), ...have], avoid, keys: { pexels: photoKey('pexels'), pixabay: photoKey('pixabay') } });
-  } catch (e) {
-    book.auto = { ...(book.auto || {}), failAt: Date.now() };
-    await db.putBook(book).catch(() => { });
-    if (manual) toast('写真を集められませんでした（ネットにつながっているか確かめてください）', 6000);
-    return;
-  }
+// 選んだ写真をダウンロードして保存する（2枚ずつ）。保存できた写真の一覧を返す
+async function downloadPlan(book, plan) {
   const credits = await wikiCredits(plan.filter(x => x.fileName).map(x => x.fileName)).catch(() => new Map());
-  const notes = plan.notes || { bad: {} };
   const pool = [];
   const stamp = Date.now().toString(36);
   let i = 0;
@@ -554,13 +605,36 @@ async function collectAutoImages(book, manual, adding = false) {
         if (!(await canDecode(blob))) throw new Error('decode');
         await db.putBlob(blobId, blob);
         await checkSaved(blobId, buf.byteLength);
-        pool.push({ blobId, term: x.term, file: x.file, t: x.t, src: x.src || 'wiki', key: x.key, kind: x.kind, lead: !!x.lead, caption: creditText(x.label || x.term, x.fileName ? credits.get(x.fileName) : x.credit, x.site), order: plan.indexOf(x) });
+        pool.push({ blobId, term: x.term, file: x.file, t: x.t, src: x.src || 'wiki', key: x.key, kind: x.kind, lead: !!x.lead, ...(x.mine ? { mine: true } : {}), caption: creditText(x.label || x.term, x.fileName ? credits.get(x.fileName) : x.credit, x.site), order: plan.indexOf(x) });
       } catch { await db.deleteBlobs([blobId]).catch(() => { }); }
     }
   };
   await Promise.all([one(), one()]);   // 2枚ずつ（集め先に負担をかけない）
   pool.sort((a, b) => a.order - b.order);
   pool.forEach(x => delete x.order);
+  return pool;
+}
+// 本の中身から言葉を拾い、写真を本の長さに合わせて40〜120枚ダウンロードして保存する
+async function collectAutoImages(book, manual, adding = false) {
+  adding = adding && hasAutoImages(book);
+  if (manual) toast(adding ? `「${book.title}」の写真を追加で集めています…` : `「${book.title}」の写真を集めています…`, 4000);
+  let plan;
+  const page = adding ? (book.auto.rounds || 1) + 1 : 1;
+  try {
+    // 手で集め直すときは、前に集めた写真（記事の代表画像のほか）を避けて、別の写真を集める
+    const avoid = manual && !adding && book.auto && book.auto.pool ? book.auto.pool.filter(x => !x.lead && x.key).map(x => x.key) : [];
+    // 追加で集めるときは、今ある写真（代表画像も）は使わず、集め先の検索結果の次のページから集める
+    const have = adding ? book.auto.pool.map(x => x.key).filter(Boolean) : [];
+    const max = adding ? Math.min(AUTO_ADD, AUTO_CAP - book.auto.pool.length) : autoMax(book);
+    plan = await planAutoImages(book, { max, page, interval: slideSec, people: autoPeopleOn(), ban: [...((book.auto && book.auto.ban) || []), ...have], avoid, keys: { pexels: photoKey('pexels'), pixabay: photoKey('pixabay') } });
+  } catch (e) {
+    book.auto = { ...(book.auto || {}), failAt: Date.now() };
+    await db.putBook(book).catch(() => { });
+    if (manual) toast('写真を集められませんでした（ネットにつながっているか確かめてください）', 6000);
+    return;
+  }
+  const notes = plan.notes || { bad: {} };
+  const pool = await downloadPlan(book, plan);
   // 本が消されていたら捨てる
   const still = books.find(b => b.id === book.id);
   if (!still || hasImages(still)) { await db.deleteBlobs(pool.map(x => x.blobId)).catch(() => { }); return; }
@@ -586,7 +660,8 @@ async function collectAutoImages(book, manual, adding = false) {
   }
   const old = (still.auto && still.auto.pool || []).map(x => x.blobId);
   const themes = (notes.themes || []).slice(0, 3);
-  still.auto = pool.length ? { pool, ban, themes, at: Date.now(), safeV: SAFE_V } : { none: true, ban, at: Date.now(), safeV: SAFE_V };
+  const mine = still.auto && still.auto.mine ? { mine: still.auto.mine } : {};   // 自分で決めたテーマは覚えておく（「テーマを決めて集める」の候補）
+  still.auto = pool.length ? { pool, ban, themes, at: Date.now(), safeV: SAFE_V, ...mine } : { none: true, ban, at: Date.now(), safeV: SAFE_V, ...mine };
   await db.putBook(still);
   await db.deleteBlobs(old).catch(() => { });
   schedCache.delete(still.id);
@@ -1776,6 +1851,7 @@ function openGallery(b) {
   openSheet(body => { galleryBook = b; body.classList.add('gal-body'); renderGallery(body); });
 }
 function where(b, x) {
+  if (x.mine) return `テーマ「${x.term}」・合間`;
   if (x.file == null || x.t == null || x.kind === 'theme') return '合間';
   const t = fileOffset(b, x.file) + x.t;
   return t < 60 ? '最初' : `${t >= 3600 ? Math.floor(t / 3600) + '時間' : ''}${Math.floor(t % 3600 / 60)}分ごろ`;

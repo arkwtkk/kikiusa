@@ -635,7 +635,13 @@ export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin =
   // 字幕のない本などで少ないときは、本全体の言葉で足す（時刻なし＝合間に出す）。
   // 題名や作者名での検索はしない（同じ名前の別人の写真が出るため）
   if (out.length < 4) await fill(bterms, null, () => null, Math.min(max, 8) - out.length);
-  // 最後に、ウィキペディア・コモンズの写真はコモンズの分類を調べ、性的・裸の写真を外す。調べられなければ使わない
+  const safe = await finalCheck(out, fetchFn, people, notes);
+  safe.notes = notes;
+  return safe;
+}
+
+// 最後に、ウィキペディア・コモンズの写真はコモンズの分類を調べ、性的・裸の写真を外す。調べられなければ使わない
+async function finalCheck(out, fetchFn, people, notes) {
   const files = out.filter(x => x.fileName).map(x => x.fileName);
   let bad = null;
   const ppl = people ? null : new Set();   // 人物の写真がオフなら、人が主役の写真も外す
@@ -653,6 +659,65 @@ export async function planAutoImages(book, { fetchFn = fetch, max = 40, perWin =
     return true;
   });
   for (const x of safe) delete x.meta;
+  return safe;
+}
+
+// 自分で決めたテーマ（例：「花」「東京駅、夜景」）で写真を集める（v0.9.8）。
+// 「、」「,」で区切ると別々のテーマ、空白で区切った言葉は組み合わせて探す。どの写真も「合間の写真」（場所に縛らない）。
+// page：同じテーマで2回目以降は、集め先の検索結果の次のページから
+export function splitThemes(text) {
+  return [...new Set(String(text || '').normalize('NFKC').split(/[、,，;；\n]+/).map(x => x.replace(/\s+/g, ' ').trim()).filter(x => x.length >= 1).map(x => x.slice(0, 40)))].slice(0, 5);
+}
+export async function planThemeImages(themes, { fetchFn = fetch, max = 40, people = true, ban = [], keys = {}, page = {} } = {}) {
+  const banned = new Set(ban);
+  const notes = { bad: {}, errors: 0, themes: [], found: {} };
+  const words = [...new Set(themes.flatMap(t => t.split(' ')).filter(w => w && !unsafeTerm(w)))];
+  let lookup = new Map();
+  try { lookup = await wikiLookup(words.slice(0, 50), fetchFn); } catch { notes.errors++; }
+  const lists = await Promise.all(themes.map(async (theme) => {
+    const parts = theme.split(' ').filter(Boolean);
+    if (!parts.length || parts.some(w => unsafeTerm(w)) || isUnsafe(theme)) return [];
+    // 英語の名前が分かる言葉は英語で（コモンズ・Openverse は英語のほうが多い）、分からなければそのまま
+    const enParts = parts.map(w => { const v = lookup.get(w); return v && v.en && !v.moved ? v.en : null; });
+    const allEn = enParts.every(Boolean) || parts.every(w => /^[\x20-\x7e]+$/.test(w));
+    const en = parts.map((w, i) => enParts[i] || w).join(' ');
+    const pg = Math.max(1, page[theme] || 1);
+    const jobs = [];
+    if (keys.pixabay) jobs.push(['pixabay', () => pixabaySearch(allEn ? en : theme, keys.pixabay, fetchFn, 20, allEn ? '' : 'ja', pg)]);
+    if (keys.pexels) jobs.push(['pexels', () => pexelsSearch(allEn ? en : theme, keys.pexels, fetchFn, 20, allEn ? '' : 'ja-JP', pg)]);
+    jobs.push(['commons', () => commonsSearch(en, fetchFn, 30, !people, pg)]);
+    if (allEn) jobs.push(['openverse', () => openverseSearch(en, fetchFn, 20, !people, pg)]);
+    const got = await Promise.all(jobs.map(async ([name, fn]) => {
+      try { return await fn(); }
+      catch (e) { if ((name === 'pexels' || name === 'pixabay') && e && (e.status === 401 || e.status === 403 || e.status === 400)) notes.bad[name] = true; notes.errors++; return []; }
+    }));
+    let list = [];
+    for (let k = 0; got.some(l => l.length > k); k++) for (const l of got) if (l[k]) list.push(l[k]);
+    // 人物の写真がオフなら、人が写っている写真を外す（自分で決めたテーマなので、言葉ごと捨てることはしない）
+    if (!people && list.length) {
+      const ppl = new Set();
+      const files = list.filter(c => c.fileName).map(c => c.fileName);
+      if (files.length) { try { await unsafeFiles(files, fetchFn, ppl); } catch { } }
+      list = list.filter(c => !((c.fileName && ppl.has(normFile(c.fileName))) || isPeople(c.name, c.meta)));
+    }
+    return list.map(c => ({ c, theme }));
+  }));
+  const out = [], usedKey = new Set(), usedName = new Set();
+  for (let k = 0; out.length < max && lists.some(l => l.length > k); k++) {
+    for (const l of lists) {
+      const x = l[k];
+      if (!x || out.length >= max) continue;
+      const c = x.c;
+      if (usedKey.has(c.key) || banned.has(c.key) || (c.fileName && banned.has('f:' + normFile(c.fileName)))) continue;
+      const nk = c.name ? c.src + ':' + String(c.name).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '') : '';
+      if (nk && usedName.has(nk)) continue;
+      usedKey.add(c.key); if (nk) usedName.add(nk);
+      out.push({ term: x.theme, label: c.name || x.theme, file: null, t: null, thumb: c.thumb, alt: c.alt, fileName: c.fileName, credit: c.credit, site: c.site, src: c.src, key: c.key, kind: 'theme', lead: false, meta: c.meta, mine: true });
+    }
+  }
+  const safe = await finalCheck(out, fetchFn, people, notes);
+  for (const t of themes) notes.found[t] = safe.filter(x => x.term === t).length;
+  notes.themes = themes.slice();
   safe.notes = notes;
   return safe;
 }
