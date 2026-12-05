@@ -276,3 +276,6 @@ input[type=range]::-moz-range-progress { height: 5px; border-radius: 3px; backgr
 /* v0.9.8 テーマを決めて集める */
 .theme-sug { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0 4px; }
 .theme-sug .chip { border: 1px solid var(--line, #ccc); background: transparent; color: inherit; border-radius: 999px; padding: 5px 12px; font-size: 14px; }
+/* v0.10：写真の一覧（本の写真・自動で集めた写真） */
+.gal-h { font-size: 15px; margin: 18px 0 8px; }
+.gal-restore { margin: 8px 0 4px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--accent); font: inherit; }

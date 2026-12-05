@@ -409,7 +409,7 @@ export async function zipEntryBlob(blob, e, type = '') {
 export function parseImageManifest(text) {
   const j = JSON.parse(text);
   const items = Array.isArray(j) ? j : (j && j.items) || [];
-  return items
+  const out = items
     .filter(x => x && typeof x.file === 'string' && x.file)
     .map(x => ({
       file: x.file,
@@ -419,6 +419,22 @@ export function parseImageManifest(text) {
       caption: typeof x.caption === 'string' ? x.caption.trim() : '',
     }))
     .sort((a, b) => a.s - b.s);
+  // v0.10：包みを作ったもの（例 "画面OCR"＝Kindle の本）。配列だけの形・ないときは ''
+  out.source = !Array.isArray(j) && j && typeof j.source === 'string' ? j.source.trim() : '';
+  return out;
+}
+
+// v0.10：images.json の audio と本の音声ファイルの名前が同じか（NFC にそろえ、大文字・小文字は区別しない。拡張子なしでも可）
+const nameKey = (s) => String(s || '').split(/[\\/]/).pop().normalize('NFC').toLowerCase().trim();
+const stemKey = (s) => nameKey(s).replace(/\.[^.]+$/, '');
+export function sameAudioName(a, b) {
+  const x = nameKey(a), y = nameKey(b);
+  if (!x || !y) return false;
+  return x === y || stemKey(x) === stemKey(y);
+}
+// 包みの items の audio のうち1つ以上が、この本の音声ファイルの名前と同じか
+export function packFitsAudio(list, audioNames) {
+  return (list || []).some(x => x.audio && (audioNames || []).some(n => sameAudioName(n, x.audio)));
 }
 
 // t 秒に出す画像（list は同じ音声ファイルの分・開始の順）

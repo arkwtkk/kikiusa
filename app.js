@@ -1,10 +1,10 @@
 // app.js — ききウサ（iPad 用オーディオブックプレーヤー）
 import { AUDIO_EXT, IMAGE_EXT, SUB_EXT, extOf, baseName, mimeOf, parseAudioMeta, parseSubtitles, cueAt,
-  isImagePack, imagePackBase, readZip, zipEntryBlob, parseImageManifest, imageAt, normDate } from './parse.js';
+  isImagePack, imagePackBase, readZip, zipEntryBlob, parseImageManifest, imageAt, normDate, sameAudioName, packFitsAudio } from './parse.js';
 import * as db from './db.js';
 import { planAutoImages, planThemeImages, splitThemes, unsafeFiles, unsafeOpenverse, wikiCredits, creditText, autoSchedule, testKey, isUnsafe, isPeople } from './auto.js';
 
-const VERSION = '0.9.8';
+const VERSION = '0.10';
 const $ = (id) => document.getElementById(id);
 const audio = $('audio');
 const RATES = [0.75, 1, 1.1, 1.25, 1.5, 1.75, 2];
@@ -214,12 +214,22 @@ async function renderStorage() {
   $('version').textContent = 'ききウサ v' + VERSION;
 }
 
+// 本の「…」の説明の行の写真の数
+function photoInfo(b) {
+  const themes = (x) => x.auto.themes && x.auto.themes.length ? `・テーマ：${x.auto.themes.join('・')}` : '';
+  if (hasImages(b)) {
+    const n = b.images.length - hiddenSet(b).size;
+    if (!b.fillGaps) return `・写真 ${n}枚`;   // 日経の本は今までどおり
+    return `・本の写真 ${n}枚・自動の写真 ${hasAutoImages(b) ? b.auto.pool.length : 0}枚${hasAutoImages(b) ? themes(b) : ''}`;
+  }
+  return hasAutoImages(b) ? `・写真 ${b.auto.pool.length}枚（自動で集めた写真${themes(b)}）` : '';
+}
 function bookMenu(b) {
   openSheet(body => {
     body.append(el('h2', null, b.title));
     const info = el('p', 'muted', `${b.chapters.length}章・${jaDur(b.duration)}・${size(b.files.reduce((s, f) => s + (f.size || 0), 0))}`
       + (b.expireAt ? `・${md(b.expireAt)} に自動で消えます` : '')
-      + (hasImages(b) ? `・写真 ${b.images.length}枚` : hasAutoImages(b) ? `・写真 ${b.auto.pool.length}枚（自動で集めた写真${b.auto.themes && b.auto.themes.length ? `・テーマ：${b.auto.themes.join('・')}` : ''}）` : ''));
+      + photoInfo(b));
     const opts = el('div', 'opts');
     const add = (label, fn, cls) => { const x = el('button', cls, label); x.onclick = fn; opts.append(x); };
     add('名前を変える', () => renameBook(b));
@@ -245,17 +255,34 @@ function bookMenu(b) {
       if (P.book && P.book.id === b.id) renderPlayer();
       toast('字幕を外しました');
     });
+    if (hasImages(b)) add(`写真を見る（本 ${b.images.length - hiddenSet(b).size}枚${autoEligible(b) ? `・自動 ${hasAutoImages(b) ? b.auto.pool.length : 0}枚` : ''}）`, () => openGallery(b));
+    // v0.10：本の写真のない時間（合間）に、自動で集めた写真を出すか
+    if (hasImages(b)) add(b.fillGaps ? '合間に自動の写真を出さない' : '合間に自動の写真を出す', async () => {
+      closeSheet();
+      b.fillGaps = !b.fillGaps;
+      await db.putBook(b);
+      schedCache.delete(b.id);
+      if (P.book && P.book.id === b.id) { P.book = b; slideShown = undefined; renderImgsButton(); }
+      renderLibrary();
+      toast(b.fillGaps ? '本の写真のない時間に、自動で集めた写真を出します' : '本の写真のない時間は表紙を出します（自動では集めません）', 5000);
+      // まだ集めていなければ集め始める
+      if (b.fillGaps && !hasAutoImages(b)) {
+        if (b.auto) { delete b.auto.off; delete b.auto.none; }
+        queueAutoImages(b, { manual: true });
+      }
+    });
     if (hasImages(b)) add('写真を外す', async () => {
       closeSheet();
       const ids = b.images.map(x => x.blobId);
-      delete b.images;
+      delete b.images; delete b.imgHide; delete b.imagesSource; delete b.fillGaps;
+      schedCache.delete(b.id);
       await db.putBook(b);
       await db.deleteBlobs(ids).catch(() => { });
       if (P.book && P.book.id === b.id) renderPlayer();
       renderLibrary();
       toast('写真を外しました');
     });
-    if (!hasImages(b)) {
+    if (autoEligible(b)) {
       add(hasAutoImages(b) ? '写真を集め直す' : '写真を自動で集める', () => {
         closeSheet();
         if (b.auto) { delete b.auto.off; delete b.auto.none; }
@@ -266,7 +293,7 @@ function bookMenu(b) {
         queueAutoImages(b, { manual: true, add: true });
       });
       if (!hasAutoImages(b) || b.auto.pool.length < AUTO_CAP) add('テーマを決めて写真を集める', () => askThemes(b));
-      if (hasAutoImages(b)) add(`集めた写真を見る（${b.auto.pool.length}枚）`, () => openGallery(b));
+      if (hasAutoImages(b) && !hasImages(b)) add(`集めた写真を見る（${b.auto.pool.length}枚）`, () => openGallery(b));
       if (hasAutoImages(b)) add('集めた写真を外す', async () => {
         closeSheet();
         const ids = b.auto.pool.map(x => x.blobId);
@@ -338,7 +365,7 @@ async function collectThemeImages(book, themes) {
   } catch (e) { toast('写真を集められませんでした（ネットにつながっているか確かめてください）', 6000); return; }
   const pool = await downloadPlan(book, plan);
   const still = books.find(b => b.id === book.id);
-  if (!still || hasImages(still)) { await db.deleteBlobs(pool.map(x => x.blobId)).catch(() => { }); return; }
+  if (!still || !autoEligible(still)) { await db.deleteBlobs(pool.map(x => x.blobId)).catch(() => { }); return; }
   const base = hasAutoImages(still) ? still.auto : { pool: [], ban: (still.auto && still.auto.ban) || [], safeV: SAFE_V };
   const keys = new Set(base.pool.map(x => x.key));
   const fresh = pool.filter(x => !keys.has(x.key));
@@ -471,13 +498,25 @@ function hasSubs(book) { return !!book && book.files.some(f => f.cues && f.cues.
 function hasImages(book) { return !!book && Array.isArray(book.images) && book.images.length > 0; }
 // ウィキペディアから集めた写真（日経の本のように .images.zip がない本で使う）
 function hasAutoImages(book) { return !!book && !!book.auto && !book.auto.off && Array.isArray(book.auto.pool) && book.auto.pool.length > 0; }
-function hasAnyImages(book) { return hasImages(book) || hasAutoImages(book); }
+// v0.10：Kindle の本（画面OCR の包み）は、本の写真のない時間（合間）を自動で集めた写真で埋める（book.fillGaps）
+const OCR_SOURCE = '画面OCR';
+// 写真を自動で集めてよい本：.images.zip のない本と、合間を埋める本
+function autoEligible(book) { return !!book && (!hasImages(book) || !!book.fillGaps); }
+// 自動で集めた写真を出す本
+function usesAuto(book) { return autoEligible(book) && hasAutoImages(book); }
+function hasAnyImages(book) { return hasImages(book) || usesAuto(book); }
+// 本の写真のうち、一覧で［外す］にしたもの（Blob は消さない）
+const hiddenSet = (book) => new Set((book && book.imgHide) || []);
 let slideSec = [30, 60, 120].includes(+localStorage.getItem('kk.slideSec')) ? +localStorage.getItem('kk.slideSec') : 60;
 const autoImgOn = () => localStorage.getItem('kk.autoImg') !== '0';
 const schedCache = new Map();   // book.id → {key, items}
 // 本で出す写真の一覧（.images.zip があればそれ、なければ集めた写真を slideSec 秒ごとに切り替える予定表）
 function imageList(book) {
   if (hasImages(book)) return book.images;
+  return autoList(book);
+}
+// 自動で集めた写真の予定表（本の写真が出ている間の枠は、出さずに飛ばすだけ。作り直さない）
+function autoList(book) {
   if (!hasAutoImages(book)) return [];
   const key = `${slideSec}|${book.auto.pool.map(x => x.blobId).join(',')}|${book.files.map(f => Math.round(f.duration || 0)).join(',')}`;
   const c = schedCache.get(book.id);
@@ -554,7 +593,7 @@ async function checkOldPhotos() {
 }
 
 function queueAutoImages(book, { manual = false, add = false, themes = null } = {}) {
-  if (!book || hasImages(book)) return;
+  if (!book || !autoEligible(book)) return;
   if (!manual) {
     if (!autoImgOn() || (book.auto && (book.auto.off || book.auto.pool || book.auto.none))) return;
     if (book.auto && book.auto.failAt && Date.now() - book.auto.failAt < 3600e3) return;
@@ -637,7 +676,7 @@ async function collectAutoImages(book, manual, adding = false) {
   const pool = await downloadPlan(book, plan);
   // 本が消されていたら捨てる
   const still = books.find(b => b.id === book.id);
-  if (!still || hasImages(still)) { await db.deleteBlobs(pool.map(x => x.blobId)).catch(() => { }); return; }
+  if (!still || !autoEligible(still)) { await db.deleteBlobs(pool.map(x => x.blobId)).catch(() => { }); return; }
   const ban = (still.auto && still.auto.ban) || [];
   if (adding) {
     // 今ある写真に足す（集めている間に「集めた写真を外す」をしていたら捨てる）
@@ -678,18 +717,29 @@ async function readImagePack(zipFile, audioNames) {
   const entries = await readZip(zipFile);
   const man = entries.find(e => /(^|\/)images\.json$/i.test(e.name));
   if (!man) throw new Error('images.json がありません');
-  const list = parseImageManifest(await (await zipEntryBlob(zipFile, man)).text());
+  const list = await packManifest(zipFile, entries, man);
   const items = [];
   for (const x of list) {
     let fi = -1;
-    if (x.audio) fi = audioNames.findIndex(n => n === x.audio || baseName(n) === baseName(x.audio));
+    if (x.audio) fi = audioNames.findIndex(n => sameAudioName(n, x.audio));
     else if (audioNames.length === 1) fi = 0;
     if (fi < 0) continue;
     const ent = entries.find(e => e.name === x.file) || entries.find(e => e.name.split('/').pop() === x.file);
     if (!ent || !IMAGE_EXT.includes(extOf(ent.name))) continue;
     items.push({ ...x, fi, entry: ent });
   }
-  return { zipFile, items };
+  return { zipFile, items, source: list.source || '' };
+}
+// 包みの images.json（同じ File は1回だけ読む）
+const manifestCache = new WeakMap();
+async function packManifest(zipFile, entries, man) {
+  if (manifestCache.has(zipFile)) return manifestCache.get(zipFile);
+  entries = entries || await readZip(zipFile);
+  man = man || entries.find(e => /(^|\/)images\.json$/i.test(e.name));
+  if (!man) throw new Error('images.json がありません');
+  const list = parseImageManifest(await (await zipEntryBlob(zipFile, man)).text());
+  manifestCache.set(zipFile, list);
+  return list;
 }
 // 画像として開けるか（createImageBitmap、使えなければ Image）
 function imageDecodes(blob) {
@@ -740,10 +790,11 @@ async function saveImagePack(bookId, pack, saved) {
   out.sort((a, b) => a.file - b.file || a.s - b.s);
   return { images: out, failed };
 }
-function imageResultMsg(n, failed) {
-  if (!failed) return `写真 ${n}枚を取り込みました`;
+function imageResultMsg(n, failed, ocr = false) {
+  const tag = ocr ? '（本の写真）' : '';
+  if (!failed) return `写真 ${n}枚を取り込みました${tag}`;
   if (!n) return `写真は読めませんでした（${failed}枚）。もう一度「字幕・写真を追加」で選び直してください`;
-  return `写真 ${n}枚を取り込みました（${failed}枚は読めませんでした。もう一度「字幕・写真を追加」で選び直してください）`;
+  return `写真 ${n}枚を取り込みました${tag}（${failed}枚は読めませんでした。もう一度「字幕・写真を追加」で選び直してください）`;
 }
 // 保存した音声・表紙を読み戻して大きさを確かめる
 async function checkSaved(blobId, size) {
@@ -752,6 +803,22 @@ async function checkSaved(blobId, size) {
 }
 function findPack(names, packs, allowSingle) {
   return packs.find(z => names.includes(imagePackBase(z.name))) || (allowSingle && packs.length === 1 ? packs[0] : null);
+}
+// v0.10：名前が合わなくても、images.json の audio がこの本の音声ファイルの名前と同じなら、その本の包み
+// （読み上げアプリの「MP3 に保存」で分けた本は、本の名前と包みの名前が合わないことがあるため）
+async function findPackFor(names, audioNames, packs, allowSingle) {
+  const byName = packs.find(z => names.includes(imagePackBase(z.name)));
+  if (byName) return byName;
+  for (const z of packs) {
+    try { if (packFitsAudio(await packManifest(z), audioNames)) return z; } catch { }
+  }
+  return allowSingle && packs.length === 1 ? packs[0] : null;
+}
+// 包みの写真を本に入れたときの印（Kindle の本は合間を自動の写真で埋める）
+function setPackSource(book, source) {
+  if (source) book.imagesSource = source; else delete book.imagesSource;
+  book.fillGaps = source === OCR_SOURCE;
+  delete book.imgHide;
 }
 
 let subTarget = null;
@@ -772,7 +839,7 @@ async function addExtrasToBook(book, files) {
     msgs.push(cueCount ? `字幕 ${cueCount}件` : '字幕は合う名前がありませんでした');
   }
   if (packs.length) {
-    const z = findPack([book.title, ...book.files.map(f => baseName(f.name))], packs, true);
+    const z = await findPackFor([book.title, ...book.files.map(f => baseName(f.name))], book.files.map(f => f.name), packs, true);
     const saved = [];
     try {
       showBusy('写真を取り込んでいます…');
@@ -782,10 +849,12 @@ async function addExtrasToBook(book, files) {
       if (!res.images.length) throw new Error(`${res.failed}枚とも読めませんでした。もう一度選び直してください`);
       const old = (book.images || []).map(x => x.blobId);
       book.images = res.images;
+      setPackSource(book, pack.source);
+      schedCache.delete(book.id);
       await db.putBook(book);
       await db.deleteBlobs(old).catch(() => { });
       badNotified = null;
-      msgs.push(imageResultMsg(res.images.length, res.failed));
+      msgs.push(imageResultMsg(res.images.length, res.failed, book.fillGaps));
     } catch (e) {
       await db.deleteBlobs(saved).catch(() => { });
       msgs.push(`写真は取り込めませんでした（${e && e.message || e}）`);
@@ -795,6 +864,8 @@ async function addExtrasToBook(book, files) {
   if (P.book && P.book.id === book.id) { P.book = book; renderPlayer(); }
   renderLibrary();
   toast(msgs.join('・'), 5000);
+  // Kindle の本の写真を入れたら、合間に出す写真を自動で集める（知らせのあとで）
+  if (book.fillGaps) setTimeout(() => queueAutoImages(books.find(b => b.id === book.id) || book), 1500);
 }
 
 function stripNum(s) { return s.replace(/^\s*\d+\s*[_\-.\s]\s*/, '').trim() || s; }
@@ -853,7 +924,7 @@ async function planImport(files) {
     p.bytes = p.files.reduce((s, f) => s + f.size, 0);
     p.subs = matchSubs(p.files, subs);
     p.pack = null;
-    const z = findPack([p.title, ...p.files.map(f => baseName(f.name))], packs, plans.length === 1);
+    const z = await findPackFor([p.title, ...p.files.map(f => baseName(f.name))], p.files.map(f => f.name), packs, plans.length === 1);
     if (z) {
       try { p.pack = await readImagePack(z, p.files.map(f => f.name)); }
       catch (e) { p.packError = String(e && e.message || e); }
@@ -997,8 +1068,8 @@ async function doImport(plans, metas) {
       if (p.pack && p.pack.items.length) {
         showBusy(`取り込み中 ${pi + 1}/${plans.length}：${p.title}（写真）`, 1);
         const res = await saveImagePack(id, p.pack, saved);
-        if (res.images.length) book.images = res.images;
-        imgMsgs.push((plans.length > 1 ? `${p.title}：` : '') + imageResultMsg(res.images.length, res.failed));
+        if (res.images.length) { book.images = res.images; setPackSource(book, p.pack.source); }
+        imgMsgs.push((plans.length > 1 ? `${p.title}：` : '') + imageResultMsg(res.images.length, res.failed, !!book.fillGaps));
       }
       await db.putBook(book);
       made++;
@@ -1745,7 +1816,16 @@ let badNotified = null;         // 案内を出した本の id
 function currentImage() {
   const b = P.book;
   if (!imgsOn || !hasAnyImages(b)) return null;
-  return imageAt(imageList(b).filter(x => x.file === P.fi && !badImages.has(x.blobId)), curTime());
+  const t = curTime();
+  if (hasImages(b)) {
+    // 1. 本の写真（外した写真の時間は「合間」として扱う）
+    const x = imageAt(b.images.filter(x => x.file === P.fi && !badImages.has(x.blobId)), t);
+    if (x && !hiddenSet(b).has(x.blobId)) return x;
+    // 日経の本は、合間は表紙のまま
+    if (!usesAuto(b)) return null;
+  }
+  // 2. 自動で集めた写真（本の写真が終わったら、そのときの枠の写真をすぐに出す）
+  return imageAt(autoList(b).filter(x => x.file === P.fi && !badImages.has(x.blobId)), t);
 }
 function markBadImage(id) {
   badImages.add(id);
@@ -1753,7 +1833,8 @@ function markBadImage(id) {
   $('slideImg').removeAttribute('src');
   if (P.book && badNotified !== P.book.id) {
     badNotified = P.book.id;
-    toast(hasImages(P.book) ? '写真を表示できませんでした。本の「…」→「字幕・写真を追加」で .images.zip を選び直してください'
+    const bookPhoto = hasImages(P.book) && P.book.images.some(x => x.blobId === id);
+    toast(bookPhoto ? '写真を表示できませんでした。本の「…」→「字幕・写真を追加」で .images.zip を選び直してください'
       : '写真を表示できませんでした。本の「…」→「写真を集め直す」で集め直せます', 7000);
   }
   slideShown = undefined;
@@ -1808,7 +1889,8 @@ $('slide').onclick = () => {
   if (!slideShown || !$('slideImg').src) return;
   $('viewerImg').src = $('slideImg').src;
   $('viewerCap').textContent = $('slideCap').hidden ? '' : $('slideCap').textContent;
-  $('viewerDel').hidden = !(hasAutoImages(P.book) && !hasImages(P.book) && P.book.auto.pool.some(x => x.blobId === slideShown));
+  // 本の写真も、自動で集めた写真も外せる（v0.10）
+  $('viewerDel').hidden = !(isBookPhoto(P.book, slideShown) || (usesAuto(P.book) && P.book.auto.pool.some(x => x.blobId === slideShown)));
   $('viewer').dataset.id = slideShown;
   $('viewer').dataset.book = P.book ? P.book.id : '';
   $('viewer').hidden = false;
@@ -1820,9 +1902,26 @@ $('viewerDel').onclick = async (e) => {
   const id = $('viewer').dataset.id;
   const b = books.find(y => y.id === $('viewer').dataset.book) || P.book;
   $('viewer').hidden = true;
-  const msg = await removeAutoPhoto(b, id);
+  const msg = isBookPhoto(b, id) ? await hideBookPhoto(b, id) : await removeAutoPhoto(b, id);
   if (msg) { toast(msg); if (galleryBook && galleryBook.id === b.id) renderGallery(); }
 };
+function isBookPhoto(b, id) { return !!id && hasImages(b) && b.images.some(x => x.blobId === id); }
+// 本の写真を、この本では出さない（v0.10。画面OCR の切り出しのまちがい用。Blob は消さない）
+async function hideBookPhoto(b, id) {
+  if (!isBookPhoto(b, id)) return null;
+  b.imgHide = [...hiddenSet(b), id];
+  await db.putBook(b);
+  if (P.book && P.book.id === b.id) { P.book = b; slideShown = undefined; renderImgsButton(); }
+  renderLibrary();
+  return 'この写真を外しました（この本では出しません）';
+}
+async function restoreBookPhotos(b) {
+  const n = hiddenSet(b).size;
+  delete b.imgHide;
+  await db.putBook(b);
+  if (P.book && P.book.id === b.id) { P.book = b; slideShown = undefined; renderImgsButton(); }
+  return `外した本の写真を${n}枚戻しました`;
+}
 // 集めた写真を1枚外す（集め直しても使わない）。知らせの文を返す
 async function removeAutoPhoto(b, id) {
   if (!b || !hasAutoImages(b)) return null;
@@ -1863,26 +1962,18 @@ function renderGallery(body = $('sheetBody')) {
   galleryUrls = [];
   body.replaceChildren();
   const pool = hasAutoImages(b) ? b.auto.pool : [];
-  body.append(el('h2', null, `集めた写真（${pool.length}枚）`));
-  body.append(el('p', 'muted', '押すと大きく見られます。合わない写真は［外す］で消せます（集め直しても使いません）。「合間」は場所に関係なく回して出す写真です。'));
-  const grid = el('div', 'gal');
   // 小さな絵は見えてきたものから読む（iPad のメモリを使いすぎない）
   const io = 'IntersectionObserver' in window ? new IntersectionObserver((ents) => {
     for (const en of ents) if (en.isIntersecting) { io.unobserve(en.target); en.target._load(); }
   }, { root: $('sheetBody').parentElement, rootMargin: '300px' }) : null;
-  for (const x of pool) {
+  const cellFor = (x, cap, src, onDel) => {
     const cell = el('div', 'gal-cell');
     const img = el('img'); img.alt = '';
     img.decoding = 'async';
-    const cap = (x.caption || '').split('　')[0];
     const meta = el('div', 'gal-meta');
-    meta.append(el('span', 'gal-cap', cap), el('span', 'gal-src', `${SRC_LABEL[x.src || 'wiki'] || x.src}・${where(b, x)}`));
+    meta.append(el('span', 'gal-cap', cap), el('span', 'gal-src', src));
     const del = el('button', 'gal-del', '外す');
-    del.onclick = async (e) => {
-      e.stopPropagation();
-      const msg = await removeAutoPhoto(b, x.blobId);
-      if (msg) { toast(msg); cell.remove(); body.querySelector('h2').textContent = `集めた写真（${b.auto && b.auto.pool ? b.auto.pool.length : 0}枚）`; }
-    };
+    del.onclick = async (e) => { e.stopPropagation(); await onDel(cell); };
     img.onclick = () => {
       if (!img.src) return;
       $('viewerImg').src = img.src;
@@ -1898,11 +1989,61 @@ function renderGallery(body = $('sheetBody')) {
       const u = URL.createObjectURL(blob); galleryUrls.push(u); img.src = u;
     };
     cell.append(img, meta, del);
-    grid.append(cell);
     if (io) io.observe(cell); else cell._load();
+    return cell;
+  };
+  const autoGrid = (onDel) => {
+    const grid = el('div', 'gal');
+    for (const x of pool) grid.append(cellFor(x, (x.caption || '').split('　')[0], `${SRC_LABEL[x.src || 'wiki'] || x.src}・${where(b, x)}`, (cell) => onDel(x, cell)));
+    return grid;
+  };
+  if (!hasImages(b)) {
+    // .images.zip のない本：今までどおり
+    body.append(el('h2', null, `集めた写真（${pool.length}枚）`));
+    body.append(el('p', 'muted', '押すと大きく見られます。合わない写真は［外す］で消せます（集め直しても使いません）。「合間」は場所に関係なく回して出す写真です。'));
+    body.append(autoGrid(async (x, cell) => {
+      const msg = await removeAutoPhoto(b, x.blobId);
+      if (msg) { toast(msg); cell.remove(); body.querySelector('h2').textContent = `集めた写真（${b.auto && b.auto.pool ? b.auto.pool.length : 0}枚）`; }
+    }));
+    actions(body, [['閉じる', 'cancel', closeSheet]]);
+    return;
   }
-  body.append(grid);
+  // v0.10：本の写真（.images.zip）と自動で集めた写真を分けて並べる
+  const hide = hiddenSet(b);
+  const shown = b.images.filter(x => !hide.has(x.blobId));
+  body.append(el('h2', null, '写真の一覧'));
+  body.append(el('p', 'muted', '押すと大きく見られます。合わない写真は［外す］で、この本では出さなくなります。'));
+  body.append(el('h3', 'gal-h', `本の写真（${shown.length}枚）`));
+  const bookGrid = el('div', 'gal');
+  for (const x of shown) {
+    bookGrid.append(cellFor(x, x.caption || '', `本の写真・${whereBook(b, x)}`, async () => {
+      const msg = await hideBookPhoto(b, x.blobId);
+      if (msg) { toast(msg); renderGallery(body); }
+    }));
+  }
+  body.append(bookGrid);
+  if (hide.size) {
+    const back = el('button', 'gal-restore', `外した本の写真を戻す（${hide.size}枚）`);
+    back.onclick = async () => { toast(await restoreBookPhotos(b)); renderGallery(body); };
+    body.append(back);
+  }
+  if (autoEligible(b)) {
+    body.append(el('h3', 'gal-h', `自動で集めた写真（${pool.length}枚）`));
+    if (pool.length) {
+      body.append(el('p', 'muted', '本の写真のない時間に出します。［外す］で消せます（集め直しても使いません）。'));
+      body.append(autoGrid(async (x) => {
+        const msg = await removeAutoPhoto(b, x.blobId);
+        if (msg) { toast(msg); renderGallery(body); }
+      }));
+    } else body.append(el('p', 'muted', 'まだ集めていません（本の「…」→「写真を自動で集める」）。'));
+  }
   actions(body, [['閉じる', 'cancel', closeSheet]]);
+}
+// 本の写真の場所（そのファイルの中の時刻。ファイルが複数なら「2つめ」）
+function whereBook(b, x) {
+  const t = x.s || 0;
+  const m = t < 60 ? '最初' : `${t >= 3600 ? Math.floor(t / 3600) + '時間' : ''}${Math.floor(t % 3600 / 60)}分ごろ`;
+  return b.files.length > 1 ? `${x.file + 1}つめ ${m}` : m;
 }
 
 function renderRate() { $('btnRate').textContent = `速さ ${rate % 1 ? rate : rate.toFixed(1)}×`; }
@@ -2185,7 +2326,7 @@ audio.addEventListener('playing', () => { bgmSync(); wakeSync(); });
 audio.addEventListener('pause', () => { bgmSync(); wakeSync(); });
 
 // テスト用（画面の外からの確認）
-window.__kk = { get wake() { return { on: !!wakeLock, count: wakeCount }; }, get shelfTab() { return shelfTab; }, P, audio, get books() { return books; }, refreshLibrary, planImport, openBook, seekBook, skip, gotoChapter, nextChapter, prevChapter, getProg, get sleep() { return sleep; }, get subText() { return $('subtitle').hidden ? '' : $('subtitle').textContent; }, sweepExpired, todayStr, bgmAudio, queueAutoImages, imageList, get autoBusy() { return autoBusy || autoQueue.length > 0; }, get slideSec() { return slideSec; }, get bgm() { return { list: bgmList, on: bgmOn, vol: bgmVol, cur: bgmCur, shuffle: bgmShuffle, loadedId: bgmLoadedId, gain: bgmGain ? bgmGain.gain.value : null, ctx: bgmCtx ? bgmCtx.state : null }; }, get slide() { return $('slide').hidden ? null : { id: slideShown, cap: $('slideCap').hidden ? '' : $('slideCap').textContent }; }, badImages };
+window.__kk = { get wake() { return { on: !!wakeLock, count: wakeCount }; }, get shelfTab() { return shelfTab; }, P, audio, get books() { return books; }, refreshLibrary, planImport, openBook, seekBook, skip, gotoChapter, nextChapter, prevChapter, getProg, get sleep() { return sleep; }, get subText() { return $('subtitle').hidden ? '' : $('subtitle').textContent; }, sweepExpired, todayStr, bgmAudio, queueAutoImages, imageList, autoList, get autoBusy() { return autoBusy || autoQueue.length > 0; }, get slideSec() { return slideSec; }, get bgm() { return { list: bgmList, on: bgmOn, vol: bgmVol, cur: bgmCur, shuffle: bgmShuffle, loadedId: bgmLoadedId, gain: bgmGain ? bgmGain.gain.value : null, ctx: bgmCtx ? bgmCtx.state : null }; }, get slide() { return $('slide').hidden ? null : { id: slideShown, cap: $('slideCap').hidden ? '' : $('slideCap').textContent }; }, badImages };
 
 $('tabNow').onclick = () => { shelfTab = 'now'; renderLibrary(); };
 $('tabDone').onclick = () => { shelfTab = 'done'; renderLibrary(); };
